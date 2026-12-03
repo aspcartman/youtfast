@@ -9,6 +9,7 @@
 //! credential store, never in a file and never in the log. The InnerTube
 //! client (`youtfast_youtube::innertube`) keeps them in memory only.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -348,6 +349,17 @@ impl BrowserProfile {
     }
 }
 
+/// Returns the installed browser identifiers together with all discovered
+/// profiles in a single pass over OS profile directories.
+pub fn discover_browsers() -> (Vec<&'static str>, Vec<BrowserProfile>) {
+    let Some(dirs) = BrowserDirs::current() else {
+        return (Vec::new(), Vec::new());
+    };
+    let browsers = installed_browsers_in(&dirs);
+    let profiles = browser_profiles_for(&dirs, &browsers);
+    (browsers, profiles)
+}
+
 /// Every profile of every browser on this computer, as far as the
 /// browsers' own profile lists tell (Chromium's `Local State`, Firefox's
 /// `profiles.ini`). Only names are read, never cookies.
@@ -359,8 +371,13 @@ pub fn browser_profiles() -> Vec<BrowserProfile> {
 }
 
 fn browser_profiles_in(dirs: &BrowserDirs) -> Vec<BrowserProfile> {
+    let browsers = installed_browsers_in(dirs);
+    browser_profiles_for(dirs, &browsers)
+}
+
+fn browser_profiles_for(dirs: &BrowserDirs, browsers: &[&'static str]) -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();
-    for browser in installed_browsers_in(dirs) {
+    for &browser in browsers {
         if browser == "firefox" {
             for root in dirs.roots(browser) {
                 let Ok(ini) = std::fs::read_to_string(root.join("profiles.ini")) else {
@@ -409,31 +426,47 @@ fn browser_profiles_in(dirs: &BrowserDirs) -> Vec<BrowserProfile> {
     profiles
 }
 
+#[derive(serde::Deserialize)]
+struct LocalState {
+    profile: Option<LocalStateProfile>,
+}
+
+#[derive(serde::Deserialize)]
+struct LocalStateProfile {
+    #[serde(default)]
+    info_cache: BTreeMap<String, LocalStateProfileInfo>,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct LocalStateProfileInfo {
+    name: Option<String>,
+    gaia_name: Option<String>,
+    user_name: Option<String>,
+}
+
 /// `(folder, name, e-mail)` of each profile in a Chromium `Local State`,
 /// "Default" first, then by folder.
 fn chromium_profiles(local_state: &str) -> Vec<(String, String, Option<String>)> {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(local_state) else {
+    let Ok(parsed) = serde_json::from_str::<LocalState>(local_state) else {
         return Vec::new();
     };
-    let Some(cache) = json["profile"]["info_cache"].as_object() else {
+    let Some(cache) = parsed.profile.map(|profile| profile.info_cache) else {
         return Vec::new();
     };
-    let mut profiles: Vec<(String, String, Option<String>)> = cache
-        .iter()
-        .map(|(folder, info)| {
-            let name = info["name"]
-                .as_str()
-                .or_else(|| info["gaia_name"].as_str())
-                .unwrap_or(folder)
-                .to_owned();
-            let email = info["user_name"]
-                .as_str()
-                .filter(|email| email.contains('@'))
-                .map(str::to_owned);
-            (folder.clone(), name, email)
-        })
-        .collect();
-    profiles.sort_by_key(|(folder, _, _)| (folder != "Default", folder.clone()));
+    let mut profiles: Vec<(String, String, Option<String>)> = Vec::with_capacity(cache.len());
+    for (folder, info) in cache {
+        let name = info
+            .name
+            .or(info.gaia_name)
+            .unwrap_or_else(|| folder.clone());
+        let email = info.user_name.filter(|email| email.contains('@'));
+        let row = (folder, name, email);
+        if row.0 == "Default" {
+            profiles.insert(0, row);
+        } else {
+            profiles.push(row);
+        }
+    }
     profiles
 }
 
@@ -835,6 +868,33 @@ mod tests {
             }));
         }
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn typed_local_state_skips_unrelated_sections_and_orders_default_first() {
+        let raw = r#"{
+            "extensions": {"settings": {"big": {"manifest": {"permissions": ["tabs"]}}}},
+            "user_experience_metrics": {"stability": [1, 2, 3, 4]},
+            "profile": {
+                "info_cache": {
+                    "Profile 2": {"gaia_name": "Fallback Name", "user_name": "no-at-sign"},
+                    "Default": {"name": "Main", "user_name": "main@example.com"},
+                    "Profile 1": {"name": "Work"}
+                }
+            }
+        }"#;
+        assert_eq!(
+            chromium_profiles(raw),
+            vec![
+                (
+                    "Default".to_owned(),
+                    "Main".to_owned(),
+                    Some("main@example.com".to_owned()),
+                ),
+                ("Profile 1".to_owned(), "Work".to_owned(), None),
+                ("Profile 2".to_owned(), "Fallback Name".to_owned(), None),
+            ]
+        );
     }
 
     #[tokio::test]

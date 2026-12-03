@@ -346,6 +346,8 @@ pub enum Command {
         video_id: String,
         consent: DeArrowConsent,
     },
+    /// Scan installed browsers and their profile lists off the interface thread.
+    LoadBrowserProfiles,
     /// Check GitHub Releases for a newer version of YouTFast.
     CheckForUpdates {
         manual: bool,
@@ -497,6 +499,11 @@ pub enum Event {
         consent: DeArrowConsent,
         branding: Option<youtfast_youtube::dearrow::Branding>,
     },
+    /// Detected local browsers and profiles for browser sign-in.
+    BrowserProfiles {
+        browsers: Vec<&'static str>,
+        profiles: Vec<youtfast_storage::account::BrowserProfile>,
+    },
     /// The update timer fired; the app triggers a background check if idle.
     CheckUpdates,
     UpdateChecked {
@@ -625,6 +632,7 @@ impl Event {
                     | Self::DeArrow { .. }
                     | Self::UpdateChecked { .. }
                     | Self::UpdateInstalled { .. }
+                    | Self::BrowserProfiles { .. }
                     | Self::CheckDeviceSync { .. }
                     | Self::DeviceSyncIncoming { .. }
                     | Self::DeviceSyncCompleted { .. }

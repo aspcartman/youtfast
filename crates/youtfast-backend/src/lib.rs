@@ -936,6 +936,12 @@ async fn handle(command: Command, context: Context) {
                 slot.value = Some(*settings);
             });
         }
+        Command::LoadBrowserProfiles => {
+            let (browsers, profiles) = tokio::task::spawn_blocking(account::discover_browsers)
+                .await
+                .unwrap_or_default();
+            context.send(Event::BrowserProfiles { browsers, profiles });
+        }
         Command::CheckForUpdates { manual } => {
             let result = tokio::task::spawn_blocking(youtfast_desktop::updater::check_latest)
                 .await

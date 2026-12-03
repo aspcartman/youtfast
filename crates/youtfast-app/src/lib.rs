@@ -1494,7 +1494,6 @@ impl App {
         let backend =
             Backend::start(ctx.clone(), dirs.clone()).context("could not start the backend")?;
 
-        let browsers = account::installed_browsers();
         let mut settings =
             Settings::load(&dirs.settings()).context("could not safely load the settings")?;
         settings.device_sync = settings.device_sync.clone().sanitized();
@@ -1527,9 +1526,9 @@ impl App {
             applied_interface_style: applied_style,
             sync_port_draft: settings.device_sync.port.to_string(),
             settings,
-            browser: browsers.first().copied().unwrap_or("chromium").to_owned(),
-            browser_profiles: account::browser_profiles(),
-            browsers,
+            browser: "chromium".to_owned(),
+            browser_profiles: Vec::new(),
+            browsers: Vec::new(),
             ..State::default()
         };
         state.refresh_sync_addresses();
@@ -1631,6 +1630,7 @@ impl App {
         if app.state.settings.device_sync.enabled {
             app.sync_devices_now(false);
         }
+        app.backend.send(Command::LoadBrowserProfiles);
         app.set_alerts_timer();
         app.refresh_theme_list();
         if let (Some(version), Some(changelog)) = (
@@ -1877,6 +1877,15 @@ impl App {
                     self.state.sync_addresses = addresses;
                 }
             }
+            Event::BrowserProfiles { browsers, profiles } => {
+                let pick_default = self.state.browsers.is_empty()
+                    || !browsers.contains(&self.state.browser.as_str());
+                if pick_default && let Some(&first) = browsers.first() {
+                    self.state.browser = first.to_owned();
+                }
+                self.state.browsers = browsers;
+                self.state.browser_profiles = profiles;
+            }
         }
     }
 
@@ -2015,7 +2024,7 @@ impl App {
                 }
                 // A browser profile made since start-up shows up too.
                 if view == View::Account {
-                    self.state.browser_profiles = account::browser_profiles();
+                    self.backend.send(Command::LoadBrowserProfiles);
                 }
                 self.load(view, false);
             }
