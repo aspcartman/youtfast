@@ -111,12 +111,12 @@ impl MediaControls {
     /// Tells the desktop what is playing now.
     pub fn update(&mut self, state: &State, status: Option<&Status>) {
         // Building the state allocates its strings: while the inputs are
-        // the same, only the position moves, which the controls take at most
-        // once a second.
+        // the same, only the position moves (when actively playing), which the
+        // controls take at most twice a second. When idle or paused, nothing
+        // changes on its own, so repeated frames skip updating altogether.
         let now = Instant::now();
         if let Some((inputs, at)) = &self.sent
-            && now.duration_since(*at) < REFRESH
-            && inputs.same(state, status)
+            && !should_publish(inputs, *at, now, state, status)
         {
             return;
         }
@@ -159,6 +159,21 @@ fn effect(command: &np::Command, state: &State) -> Option<Effect> {
         _ => return None,
     };
     Some(Effect::action(action))
+}
+
+/// What the controls show, from the video being watched and mpv's status.
+fn should_publish(
+    prev: &Inputs,
+    sent_at: Instant,
+    now: Instant,
+    state: &State,
+    status: Option<&Status>,
+) -> bool {
+    if !prev.same(state, status) {
+        return true;
+    }
+    let stationary = state.watching.is_none() || status.is_none_or(|s| s.idle || s.paused);
+    !stationary && now.duration_since(sent_at) >= REFRESH
 }
 
 /// What the controls show, from the video being watched and mpv's status.
@@ -388,5 +403,42 @@ mod tests {
             owner: None,
         });
         assert!(media_state(&state, Some(&playing())).controls.next);
+    }
+
+    #[test]
+    fn stationary_idle_or_paused_inputs_skip_periodic_mpris_refresh() {
+        let state = watching();
+        let mut paused = playing();
+        paused.paused = true;
+        let now = Instant::now();
+        let past = now - Duration::from_secs(60);
+
+        let paused_inputs = Inputs::of(&state, Some(&paused));
+        assert!(!should_publish(
+            &paused_inputs,
+            past,
+            now,
+            &state,
+            Some(&paused)
+        ));
+
+        let idle_inputs = Inputs::of(&State::default(), None);
+        assert!(!should_publish(
+            &idle_inputs,
+            past,
+            now,
+            &State::default(),
+            None
+        ));
+
+        let active = playing();
+        let active_inputs = Inputs::of(&state, Some(&active));
+        assert!(should_publish(
+            &active_inputs,
+            past,
+            now,
+            &state,
+            Some(&active)
+        ));
     }
 }

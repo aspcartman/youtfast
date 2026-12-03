@@ -936,6 +936,11 @@ impl App {
                 log::warn!("mpv: {error}");
             }
         }
+        if let Some(player) = &mut self.player
+            && let Err(error) = player.set_pip_open(self.state.pip_open)
+        {
+            log::warn!("mpv: {error}");
+        }
         self.captions_pending = false;
         // A video opened from a link knows only its id; the history may know
         // more until yt-dlp answers.
