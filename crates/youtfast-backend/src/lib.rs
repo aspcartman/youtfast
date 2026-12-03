@@ -57,14 +57,33 @@ impl SaveGate {
     }
 }
 
+/// Snapshot published over a watch channel to a [`writer`] task. `save_seq`
+/// increments only on mutations that require disk persistence, so
+/// [`Command::SyncLibrarySnapshot`] can update the live in-memory snapshot for
+/// device sync without scheduling a redundant JSON write.
+#[derive(Clone)]
+pub(crate) struct PendingWrite<T> {
+    pub(crate) save_seq: u64,
+    pub(crate) value: Option<T>,
+}
+
+impl<T> Default for PendingWrite<T> {
+    fn default() -> Self {
+        Self {
+            save_seq: 0,
+            value: None,
+        }
+    }
+}
+
 pub struct Backend {
     commands: async_mpsc::UnboundedSender<(u64, Command)>,
     events: mpsc::Receiver<(u64, Event)>,
     epoch: std::cell::Cell<u64>,
     youtube_gate: RequestGate,
     waker: egui::Context,
-    library_saves: Arc<watch::Sender<Option<Library>>>,
-    settings_saves: Arc<watch::Sender<Option<Settings>>>,
+    library_saves: Arc<watch::Sender<PendingWrite<Library>>>,
+    settings_saves: Arc<watch::Sender<PendingWrite<Settings>>>,
     library_gate: Arc<SaveGate>,
     settings_gate: Arc<SaveGate>,
 }
@@ -83,8 +102,8 @@ struct Context {
     update_timer: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     /// The newest library and settings to write; one writer each takes
     /// them in turn (see [`writer`]).
-    library_saves: Arc<watch::Sender<Option<Library>>>,
-    settings_saves: Arc<watch::Sender<Option<Settings>>>,
+    library_saves: Arc<watch::Sender<PendingWrite<Library>>>,
+    settings_saves: Arc<watch::Sender<PendingWrite<Settings>>>,
     /// Held by each change to the account, so they reach YouTube in the
     /// order they were made.
     account_writes: Arc<tokio::sync::Mutex<()>>,
@@ -133,8 +152,8 @@ impl Backend {
             .thread_name("youtfast-worker")
             .enable_all()
             .build()?;
-        let (library_saves, library_snapshots) = watch::channel(None);
-        let (settings_saves, settings_snapshots) = watch::channel(None);
+        let (library_saves, library_snapshots) = watch::channel(PendingWrite::default());
+        let (settings_saves, settings_snapshots) = watch::channel(PendingWrite::default());
         let library_gate = Arc::new(SaveGate::default());
         let settings_gate = Arc::new(SaveGate::default());
         let writer_library_gate = library_gate.clone();
@@ -306,11 +325,23 @@ impl Backend {
     pub fn send(&self, command: Command) {
         let command = match command {
             Command::SaveLibrary(library) => {
-                self.library_saves.send_replace(Some(*library));
+                self.library_saves.send_modify(|slot| {
+                    slot.save_seq = slot.save_seq.wrapping_add(1);
+                    slot.value = Some(*library);
+                });
+                return;
+            }
+            Command::SyncLibrarySnapshot(library) => {
+                self.library_saves.send_modify(|slot| {
+                    slot.value = Some(*library);
+                });
                 return;
             }
             Command::SaveSettings(settings) => {
-                self.settings_saves.send_replace(Some(*settings));
+                self.settings_saves.send_modify(|slot| {
+                    slot.save_seq = slot.save_seq.wrapping_add(1);
+                    slot.value = Some(*settings);
+                });
                 return;
             }
             command => command,
@@ -889,10 +920,21 @@ async fn handle(command: Command, context: Context) {
             sync::sync_now(&context, manual, generation).await;
         }
         Command::SaveLibrary(library) => {
-            context.library_saves.send_replace(Some(*library));
+            context.library_saves.send_modify(|slot| {
+                slot.save_seq = slot.save_seq.wrapping_add(1);
+                slot.value = Some(*library);
+            });
+        }
+        Command::SyncLibrarySnapshot(library) => {
+            context.library_saves.send_modify(|slot| {
+                slot.value = Some(*library);
+            });
         }
         Command::SaveSettings(settings) => {
-            context.settings_saves.send_replace(Some(*settings));
+            context.settings_saves.send_modify(|slot| {
+                slot.save_seq = slot.save_seq.wrapping_add(1);
+                slot.value = Some(*settings);
+            });
         }
         Command::CheckForUpdates { manual } => {
             let result = tokio::task::spawn_blocking(youtfast_desktop::updater::check_latest)
@@ -1070,13 +1112,25 @@ async fn writer<T: Clone + Send + Sync + 'static>(
     context: Context,
     what: &'static str,
     path: PathBuf,
-    mut snapshots: watch::Receiver<Option<T>>,
+    mut snapshots: watch::Receiver<PendingWrite<T>>,
     gate: Arc<SaveGate>,
     save: fn(&T, &Path) -> std::io::Result<()>,
 ) {
+    let mut written_seq = 0u64;
     while snapshots.changed().await.is_ok() {
+        if snapshots.borrow_and_update().save_seq == written_seq {
+            continue;
+        }
         tokio::time::sleep(SAVE_DEBOUNCE).await;
-        let Some(value) = snapshots.borrow_and_update().clone() else {
+        let (seq, value) = {
+            let guard = snapshots.borrow_and_update();
+            (guard.save_seq, guard.value.clone())
+        };
+        if seq == written_seq {
+            continue;
+        }
+        written_seq = seq;
+        let Some(value) = value else {
             continue;
         };
         let path = path.clone();
@@ -2072,6 +2126,21 @@ mod tests {
     }
 
     #[test]
+    fn sync_library_snapshot_updates_memory_without_dirtying_disk_writer() {
+        let (backend, _, _) = scoped_backend(0);
+        let mut rx = backend.library_saves.subscribe();
+        backend.send(Command::SyncLibrarySnapshot(Box::default()));
+        {
+            let guard = rx.borrow_and_update();
+            assert_eq!(guard.save_seq, 0);
+            assert!(guard.value.is_some());
+        }
+        backend.send(Command::SaveLibrary(Box::default()));
+        let guard = rx.borrow_and_update();
+        assert_eq!(guard.save_seq, 1);
+    }
+
+    #[test]
     fn search_and_playing_playlist_failures_are_controlled_before_the_interface() {
         let error = "Cookie: SAPISID=synthetic-secret https://youtube.com/private";
         let events = [
@@ -2116,8 +2185,8 @@ mod tests {
                 epoch: std::cell::Cell::new(epoch),
                 youtube_gate: RequestGate::default(),
                 waker: egui::Context::default(),
-                library_saves: Arc::new(watch::channel(None).0),
-                settings_saves: Arc::new(watch::channel(None).0),
+                library_saves: Arc::new(watch::channel(PendingWrite::default()).0),
+                settings_saves: Arc::new(watch::channel(PendingWrite::default()).0),
                 library_gate: Arc::new(SaveGate::default()),
                 settings_gate: Arc::new(SaveGate::default()),
             },
@@ -2491,8 +2560,8 @@ mod tests {
             waker: egui::Context::default(),
             alerts_timer: Arc::default(),
             update_timer: Arc::default(),
-            library_saves: Arc::new(watch::channel(None).0),
-            settings_saves: Arc::new(watch::channel(None).0),
+            library_saves: Arc::new(watch::channel(PendingWrite::default()).0),
+            settings_saves: Arc::new(watch::channel(PendingWrite::default()).0),
             account_writes: Arc::default(),
             loads: Arc::default(),
             rss: Arc::default(),

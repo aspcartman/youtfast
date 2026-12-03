@@ -1622,8 +1622,9 @@ impl App {
             views,
         };
         if app.state.settings.device_sync.enabled {
-            app.backend
-                .send(Command::SaveLibrary(Box::new(app.state.library.clone())));
+            app.backend.send(Command::SyncLibrarySnapshot(Box::new(
+                app.state.library.clone(),
+            )));
         }
         app.configure_device_sync();
         if app.state.settings.device_sync.enabled {

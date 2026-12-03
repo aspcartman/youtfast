@@ -322,6 +322,9 @@ pub enum Command {
     /// Forget an account: its keyring entry is deleted too.
     RemoveAccount(u32),
     SaveLibrary(Box<Library>),
+    /// Refresh the backend's in-memory Library snapshot for device sync
+    /// without marking the Library dirty for disk persistence.
+    SyncLibrarySnapshot(Box<Library>),
     SaveSettings(Box<Settings>),
     /// Thumbnail URLs the interface is drawing from the network, for the
     /// disk cache to keep next time.
@@ -548,6 +551,7 @@ impl Command {
                 Self::RemoveAccount(_)
                     | Self::Load { .. }
                     | Self::SaveLibrary(_)
+                    | Self::SyncLibrarySnapshot(_)
                     | Self::SaveSettings(_)
                     | Self::SetAlertsEvery(_)
                     | Self::SetUpdateSchedule(_)
