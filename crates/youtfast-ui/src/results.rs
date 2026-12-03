@@ -183,19 +183,21 @@ pub fn virtual_rows(
         );
         ui.scroll_to_rect(rect, None);
     }
-    let rect = egui::Rect::from_min_max(
-        total.min + egui::vec2(0.0, range.start as f32 * stride),
-        egui::pos2(total.right(), top + range.end as f32 * stride),
-    );
-    let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    rows.skip_ahead_auto_ids(range.start);
-    for index in range {
-        let rect = egui::Rect::from_min_size(
-            total.min + egui::vec2(0.0, index as f32 * stride),
-            egui::vec2(total.width(), height),
+    if !range.is_empty() {
+        let rect = egui::Rect::from_min_max(
+            total.min + egui::vec2(0.0, range.start as f32 * stride),
+            egui::pos2(total.right(), top + range.end as f32 * stride),
         );
-        let mut item = rows.new_child(egui::UiBuilder::new().id_salt(index).max_rect(rect));
-        row(&mut item, index);
+        let mut rows = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+        rows.skip_ahead_auto_ids(range.start);
+        for index in range {
+            let rect = egui::Rect::from_min_size(
+                total.min + egui::vec2(0.0, index as f32 * stride),
+                egui::vec2(total.width(), height),
+            );
+            let mut item = rows.new_child(egui::UiBuilder::new().id_salt(index).max_rect(rect));
+            row(&mut item, index);
+        }
     }
     ui.advance_cursor_after_rect(total);
 }

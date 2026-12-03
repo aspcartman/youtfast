@@ -116,11 +116,46 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
+                let width = ui.available_width();
+                let spacing_y = ui.spacing().item_spacing.y;
+                let key = HistoryRunHeightsKey {
+                    width_bits: width.to_bits(),
+                    spacing_bits: spacing_y.to_bits(),
+                    body_bits: ui.text_style_height(&egui::TextStyle::Body).to_bits(),
+                    history_stamp: state.library.history_stamp(),
+                    account_gen: state.account_history_generation,
+                    entries_len: cache.entries.len(),
+                    runs_len: cache.runs.len(),
+                };
+                let cache_arc = history_run_heights_cache(ui.ctx());
+                {
+                    let mut heights = cache_arc.lock().unwrap();
+                    if heights.key.as_ref() != Some(&key) {
+                        heights.key = Some(key.clone());
+                        heights.heights.clear();
+                        heights.heights.resize(cache.runs.len(), None);
+                    }
+                }
+                let clip = ui.clip_rect();
                 for (run_idx, run) in cache.runs.iter().enumerate() {
                     if run_idx > 0 {
                         ui.add_space(12.0);
                     }
-                    egui::Frame::new()
+                    let cursor_in_run =
+                        state.cursor_moved && (run.start..run.end).contains(&state.cursor);
+                    let cached_height = if cursor_in_run {
+                        None
+                    } else {
+                        cache_arc.lock().unwrap().heights[run_idx]
+                    };
+                    if let Some(height) = cached_height {
+                        let top = ui.next_widget_position().y;
+                        if top + height + 1.0 < clip.top() || top - 1.0 > clip.bottom() {
+                            ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                            continue;
+                        }
+                    }
+                    let frame_resp = egui::Frame::new()
                         .fill(palette.panel)
                         .corner_radius(CornerRadius::same(RADIUS + 4))
                         .stroke(Stroke::new(1.0, palette.outline))
@@ -151,9 +186,7 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                 });
                                 ui.add_space(8.0);
                             }
-                            let selected = (state.cursor_moved
-                                && (run.start..run.end).contains(&state.cursor))
-                            .then(|| state.cursor - run.start);
+                            let selected = cursor_in_run.then(|| state.cursor - run.start);
                             results::virtual_rows(
                                 ui,
                                 HISTORY_ROW,
@@ -166,6 +199,8 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                 },
                             );
                         });
+                    cache_arc.lock().unwrap().heights[run_idx] =
+                        Some(frame_resp.response.rect.height());
                 }
                 if account {
                     ui.add_space(12.0);
@@ -179,6 +214,40 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 }
             });
     });
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct HistoryRunHeightsKey {
+    width_bits: u32,
+    spacing_bits: u32,
+    body_bits: u32,
+    history_stamp: u64,
+    account_gen: u64,
+    entries_len: usize,
+    runs_len: usize,
+}
+
+#[derive(Default)]
+struct HistoryRunHeights {
+    key: Option<HistoryRunHeightsKey>,
+    heights: Vec<Option<f32>>,
+}
+
+#[derive(Clone, Default)]
+struct HistoryRunHeightsHandle(std::sync::Arc<std::sync::Mutex<HistoryRunHeights>>);
+
+fn history_run_heights_cache(
+    ctx: &egui::Context,
+) -> std::sync::Arc<std::sync::Mutex<HistoryRunHeights>> {
+    ctx.data_mut(|data| {
+        std::sync::Arc::clone(
+            &data
+                .get_temp_mut_or_default::<HistoryRunHeightsHandle>(egui::Id::new(
+                    "history-run-heights",
+                ))
+                .0,
+        )
+    })
 }
 
 /// A history row's height.

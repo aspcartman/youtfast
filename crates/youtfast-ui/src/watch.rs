@@ -1292,10 +1292,8 @@ fn comments(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     });
                 }
                 ui.add_space(8.0);
-                let avatar = 40.0;
-                for comment in rows {
-                    comment_row(ui, state, comment, avatar, actions);
-                }
+                let heights = comment_heights_cache(ui.ctx());
+                comment_rows(ui, state, rows, 40.0, &heights, actions);
                 // The tail row: the page on its way, a failed page's
                 // retry, or the button.
                 match &state.comments_more {
@@ -1326,10 +1324,41 @@ fn comments(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 /// The rows a long comment shows until "Read more".
 const COMMENT_ROWS: usize = 5;
 
+#[derive(Clone, Default)]
+struct CommentHeightsCache(
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<egui::Id, CommentHeight>>>,
+);
+
+fn comment_heights_cache(
+    ctx: &egui::Context,
+) -> std::sync::Arc<std::sync::Mutex<std::collections::HashMap<egui::Id, CommentHeight>>> {
+    ctx.data_mut(|data| {
+        std::sync::Arc::clone(
+            &data
+                .get_temp_mut_or_default::<CommentHeightsCache>(egui::Id::new("comment-heights"))
+                .0,
+        )
+    })
+}
+
+fn comment_rows(
+    ui: &mut Ui,
+    state: &State,
+    rows: &[CommentRow],
+    avatar: f32,
+    heights: &std::sync::Mutex<std::collections::HashMap<egui::Id, CommentHeight>>,
+    actions: &mut Vec<Action>,
+) {
+    for comment in rows {
+        comment_row_cached(ui, state, comment, avatar, Some(heights), actions);
+    }
+}
+
 /// One comment as on YouTube: the author's round avatar at the left;
 /// beside it `@author  3 days ago`, the text (long ones cut to a few rows),
 /// then the likes, the heart and the replies' toggle, and the replies under
 /// it when open. `avatar` is the avatar's side: replies draw it smaller.
+#[cfg(test)]
 fn comment_row(
     ui: &mut Ui,
     state: &State,
@@ -1337,24 +1366,46 @@ fn comment_row(
     avatar: f32,
     actions: &mut Vec<Action>,
 ) {
+    let heights = comment_heights_cache(ui.ctx());
+    comment_row_cached(ui, state, comment, avatar, Some(&heights), actions);
+}
+
+fn comment_row_cached(
+    ui: &mut Ui,
+    state: &State,
+    comment: &CommentRow,
+    avatar: f32,
+    heights: Option<&std::sync::Mutex<std::collections::HashMap<egui::Id, CommentHeight>>>,
+    actions: &mut Vec<Action>,
+) {
     let locale: Locale = state.settings.language;
     let top = ui.next_widget_position();
     let width = ui.available_width();
+    let closed =
+        !state.comments_open.contains(&comment.id) && !state.replies.contains_key(&comment.id);
     // One entry per comment, replaced when the width changes. Its signature
     // covers what else decides the height without hashing the whole text.
     let key = egui::Id::new(("comment-layout", comment.id.as_str()));
-    let signature = comment_signature(
-        comment,
-        state.settings.language.native_name(),
-        avatar,
-        ui.text_style_height(&egui::TextStyle::Body),
-    );
-    let closed =
-        !state.comments_open.contains(&comment.id) && !state.replies.contains_key(&comment.id);
-    let cached = ui
-        .ctx()
-        .data(|data| data.get_temp::<CommentHeight>(key))
-        .filter(|cached| cached.width == width.to_bits() && cached.signature == signature);
+    let signature = if closed {
+        comment_signature(
+            comment,
+            state.settings.language.native_name(),
+            avatar,
+            ui.text_style_height(&egui::TextStyle::Body),
+        )
+    } else {
+        0
+    };
+    let cached = if closed && let Some(heights) = heights {
+        heights
+            .lock()
+            .unwrap()
+            .get(&key)
+            .copied()
+            .filter(|cached| cached.width == width.to_bits() && cached.signature == signature)
+    } else {
+        None
+    };
     if closed
         && let Some(CommentHeight { height, .. }) = cached
         && !ui.is_rect_visible(Rect::from_min_size(top, vec2(width, height)))
@@ -1428,18 +1479,16 @@ fn comment_row(
         });
     });
     ui.add_space(16.0);
-    if closed {
+    if closed && let Some(heights) = heights {
         let height = (ui.next_widget_position().y - top.y - ui.spacing().item_spacing.y).max(0.0);
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(
-                key,
-                CommentHeight {
-                    width: width.to_bits(),
-                    signature,
-                    height,
-                },
-            );
-        });
+        heights.lock().unwrap().insert(
+            key,
+            CommentHeight {
+                width: width.to_bits(),
+                signature,
+                height,
+            },
+        );
     }
 }
 
@@ -1515,19 +1564,34 @@ fn comment_header(
                 .color(state.palette.secondary),
         );
     });
-    let mut badges = Vec::new();
-    if comment.pinned {
-        badges.push(tr(locale, "Pinned"));
-    }
-    if comment.by_owner {
-        badges.push(tr(locale, "By the creator"));
-    }
-    if !badges.is_empty() {
-        ui.label(
-            RichText::new(badges.join(" · "))
-                .font(theme::regular(12.0))
-                .color(state.palette.secondary),
-        );
+    match (comment.pinned, comment.by_owner) {
+        (false, false) => {}
+        (true, false) => {
+            ui.label(
+                RichText::new(tr(locale, "Pinned"))
+                    .font(theme::regular(12.0))
+                    .color(state.palette.secondary),
+            );
+        }
+        (false, true) => {
+            ui.label(
+                RichText::new(tr(locale, "By the creator"))
+                    .font(theme::regular(12.0))
+                    .color(state.palette.secondary),
+            );
+        }
+        (true, true) => {
+            let text = format!(
+                "{} · {}",
+                tr(locale, "Pinned"),
+                tr(locale, "By the creator")
+            );
+            ui.label(
+                RichText::new(text)
+                    .font(theme::regular(12.0))
+                    .color(state.palette.secondary),
+            );
+        }
     }
 }
 
@@ -1617,9 +1681,8 @@ fn reply_column(
             Fetch::Idle | Fetch::Loading => widgets::loading(ui, &state.palette, "replies", locale),
             Fetch::Failed(error) => results::failed(ui, state, error, actions),
             Fetch::Ready(rows) => {
-                for reply in rows {
-                    comment_row(ui, state, reply, 24.0, actions);
-                }
+                let heights = comment_heights_cache(ui.ctx());
+                comment_rows(ui, state, rows, 24.0, &heights, actions);
             }
         });
     });

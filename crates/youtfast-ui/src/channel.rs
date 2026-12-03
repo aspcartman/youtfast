@@ -344,12 +344,16 @@ fn videos(ui: &mut Ui, state: &State, tab: &ChannelTab, actions: &mut Vec<Action
         },
         Listing::Ready(videos) => {
             let (columns, width) = widgets::grid_columns(ui.available_width(), CARD_WIDTH, GAP, 5);
-            let indices: Vec<usize> = (0..videos.len()).collect();
-            for row in indices.chunks(columns) {
+            let row_height = widgets::video_card_height(ui, width);
+            let row_count = videos.len().div_ceil(columns);
+            let selected_row = state.cursor_moved.then_some(state.cursor / columns);
+            results::virtual_rows(ui, row_height, row_count, selected_row, |ui, row| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = GAP;
-                    for &index in row {
-                        let video = &videos[index];
+                    let start = row * columns;
+                    let end = (start + columns).min(videos.len());
+                    for (offset, video) in videos[start..end].iter().enumerate() {
+                        let index = start + offset;
                         let selected = state.is_cursor(index);
                         let watched = widgets::watched(&state.library, video);
                         let response =
@@ -364,7 +368,7 @@ fn videos(ui: &mut Ui, state: &State, tab: &ChannelTab, actions: &mut Vec<Action
                         widgets::video_interactions(ui, &response, state, video, actions);
                     }
                 });
-            }
+            });
             ui.add_space(GAP);
             more_row(ui, state, actions);
         }
