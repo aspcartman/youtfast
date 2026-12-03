@@ -184,6 +184,7 @@ impl Backend {
                         let dir = context.dirs.cache.join("thumbnails");
                         let cache_dir = context.dirs.cache.clone();
                         tokio::task::spawn_blocking(move || {
+                            let _ = std::fs::create_dir_all(&dir);
                             youtfast_youtube::thumbs::prune(&dir);
                             youtfast_desktop::updater::cleanup_stale_staging(
                                 &cache_dir,
@@ -1000,37 +1001,44 @@ async fn handle(command: Command, context: Context) {
                     continue;
                 }
                 let path = youtfast_youtube::thumbs::path(&dir, &url);
-                let dir = dir.clone();
                 let context = context.clone();
+                let memory_only = youtfast_youtube::thumbs::is_memory_only(&url);
                 tokio::spawn(async move {
                     // A kept file answers at once: only downloads wait for
                     // a turn, so a page's cached thumbnails never queue
                     // behind its new ones.
-                    let kept = if refresh {
-                        None
+                    let lookup = if refresh || memory_only {
+                        youtfast_youtube::thumbs::CacheLookup::Miss
                     } else {
                         let path = path.clone();
-                        let dir = dir.clone();
                         let _turn = context.thumb_disk_sem.acquire().await;
                         tokio::task::spawn_blocking(move || {
-                            let _ = std::fs::create_dir_all(&dir);
-                            youtfast_youtube::thumbs::cached(&path)
+                            youtfast_youtube::thumbs::lookup_cached(&path)
                         })
                         .await
-                        .ok()
-                        .flatten()
+                        .unwrap_or(youtfast_youtube::thumbs::CacheLookup::Miss)
                     };
-                    let result = match kept {
-                        Some(bytes) => Ok(bytes),
-                        None => {
+                    let result = match lookup {
+                        youtfast_youtube::thumbs::CacheLookup::Hit(bytes) => Ok(bytes),
+                        lookup @ (youtfast_youtube::thumbs::CacheLookup::Miss
+                        | youtfast_youtube::thumbs::CacheLookup::Corrupt) => {
                             let _permit = context.thumb_sem.acquire().await;
                             let task = url.clone();
                             let gate = context.rp.gate().clone();
                             let thumb_youtube = context.thumb_youtube.clone();
+                            let needs_repair = refresh
+                                || matches!(lookup, youtfast_youtube::thumbs::CacheLookup::Corrupt);
                             tokio::task::spawn_blocking(move || {
                                 thumb_youtube.fetch(&gate, &task, || {
-                                    let _ = std::fs::create_dir_all(&dir);
-                                    youtfast_youtube::thumbs::load_or_fetch(&task, &path, refresh)
+                                    if memory_only {
+                                        youtfast_youtube::thumbs::fetch_in_memory(&task)
+                                    } else if needs_repair {
+                                        youtfast_youtube::thumbs::load_or_fetch(
+                                            &task, &path, refresh,
+                                        )
+                                    } else {
+                                        youtfast_youtube::thumbs::fetch(&task, &path)
+                                    }
                                 })
                             })
                             .await
