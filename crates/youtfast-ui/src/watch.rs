@@ -1228,12 +1228,11 @@ fn chapters(ui: &mut Ui, state: &State, status: Option<&Status>, actions: &mut V
         Some(details.chapters.len()),
         |ui| {
             for (index, chapter) in details.chapters.iter().enumerate() {
+                let time = util::duration(f64::from(chapter.seconds));
                 let parts = [
-                    (
-                        util::duration(f64::from(chapter.seconds)),
-                        state.palette.secondary,
-                    ),
-                    (format!("  {}", chapter.name), state.palette.text),
+                    (time.as_str(), state.palette.secondary),
+                    ("  ", state.palette.text),
+                    (chapter.name.as_str(), state.palette.text),
                 ];
                 if widgets::row(ui, &state.palette, Some(index) == current, &parts).clicked() {
                     actions.push(Action::SeekTo {

@@ -464,8 +464,31 @@ pub fn segmented_control(
     labels: &[&str],
     selected: usize,
 ) -> Option<usize> {
+    segmented_control_inner(ui, palette, id, labels, selected, false).flatten()
+}
+
+/// Like [`segmented_control`], returning `None` before painting if the shaped
+/// segments do not fit within `ui.available_width()`.
+pub fn segmented_control_if_fits(
+    ui: &mut Ui,
+    palette: &Palette,
+    id: egui::Id,
+    labels: &[&str],
+    selected: usize,
+) -> Option<Option<usize>> {
+    segmented_control_inner(ui, palette, id, labels, selected, true)
+}
+
+fn segmented_control_inner(
+    ui: &mut Ui,
+    palette: &Palette,
+    id: egui::Id,
+    labels: &[&str],
+    selected: usize,
+    require_fit: bool,
+) -> Option<Option<usize>> {
     if labels.is_empty() {
-        return None;
+        return Some(None);
     }
     let spec = style_spec(ui);
     let pad = 3.0;
@@ -492,6 +515,9 @@ pub fn segmented_control(
         })
         .collect();
     let total_width = content_width + pad * 2.0;
+    if require_fit && ui.available_width() < total_width {
+        return None;
+    }
     let (track_rect, _) = ui.allocate_exact_size(vec2(total_width, height), Sense::hover());
     let track_radius = CornerRadius::same(spec.ctrl_radius.saturating_add(2));
     let thumb_radius = CornerRadius::same(spec.ctrl_radius);
@@ -587,7 +613,7 @@ pub fn segmented_control(
             chosen = Some(index);
         }
     }
-    chosen
+    Some(chosen)
 }
 
 /// Configuration for [`text_input`].
