@@ -1080,8 +1080,10 @@ impl App {
                 state.for_you_more_state = Fetch::Idle;
                 if let PageItems::Videos(videos) = items {
                     let list = state.for_you.items_mut();
+                    let mut seen: std::collections::HashSet<String> =
+                        list.iter().map(|known| known.id.clone()).collect();
                     for video in videos {
-                        if !video.short && !list.iter().any(|known| known.id == video.id) {
+                        if !video.short && seen.insert(video.id.clone()) {
                             list.push(video);
                         }
                     }
