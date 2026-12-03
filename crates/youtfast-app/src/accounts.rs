@@ -382,7 +382,7 @@ mod tests {
         assert!(!state.notifications_popup_open && state.alerts_visit.is_empty());
         assert!(state.queue.is_empty() && state.up_next.is_empty() && state.alerts.is_empty());
         assert_eq!(state.view, View::Home);
-        assert_eq!(state.library.history[0].video.id, "device00001");
+        assert_eq!(state.library.history()[0].video.id, "device00001");
     }
 
     #[test]

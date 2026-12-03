@@ -23,8 +23,8 @@ pub fn home(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 
     results::panel(ui, |ui| {
         // With a history, For you has something to offer already.
-        let follows_nothing = state.library.subscriptions.is_empty()
-            && state.library.history.is_empty()
+        let follows_nothing = state.library.subscriptions().is_empty()
+            && state.library.history().is_empty()
             && !state.signed_in()
             && state.account != AccountState::SigningIn;
         if follows_nothing && state.feed_filter != FeedFilter::ForYou {

@@ -623,7 +623,7 @@ pub(crate) fn device_playlist_checkbox(
     video_id: &str,
     locale: Locale,
 ) -> Option<bool> {
-    let mut saved = playlist.videos.iter().any(|video| video.id == video_id);
+    let mut saved = playlist.contains_video(video_id);
     let can_toggle = saved || !playlist.is_full();
     let changed = ui
         .add_enabled(

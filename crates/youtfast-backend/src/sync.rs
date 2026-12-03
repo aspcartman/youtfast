@@ -834,7 +834,7 @@ mod tests {
         client_lib.merge_sync(*reply);
         assert!(client_lib.watched("server00001"));
         assert!(client_lib.watched("client00001"));
-        assert_eq!(client_lib.history.len(), 302);
+        assert_eq!(client_lib.history().len(), 302);
         let (_, event) = events.try_recv().unwrap();
         let Event::DeviceSyncIncoming {
             snapshot,

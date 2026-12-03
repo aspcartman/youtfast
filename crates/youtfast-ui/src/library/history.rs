@@ -29,7 +29,7 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             .filter(|entry| {
                 entry
                     .device
-                    .and_then(|idx| state.library.history.get(idx))
+                    .and_then(|idx| state.library.history().get(idx))
                     .is_some_and(|w| w.position > 0.0)
             })
             .count();
@@ -55,7 +55,7 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 actions.push(Action::SetHistoryQuery(query));
             }
             if source != Some(Source::Account)
-                && !state.library.history.is_empty()
+                && !state.library.history().is_empty()
                 && widgets::button(
                     ui,
                     palette,
@@ -292,11 +292,11 @@ mod tests {
                     ..Default::default()
                 };
                 state.settings.history_sync = HistorySync::Merged;
-                state.library.history = vec![Watched {
+                state.library.set_history(vec![Watched {
                     video: Video::from_id("device-only".into()),
                     at: 0,
                     position: 0.0,
-                }];
+                }]);
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(
@@ -369,11 +369,11 @@ mod tests {
         let mut local = Video::from_id("shared".into());
         local.title = "Local title".into();
         local.duration = Some(100.0);
-        state.library.history = vec![Watched {
+        state.library.set_history(vec![Watched {
             video: local,
             at: 0,
             position: 42.0,
-        }];
+        }]);
         assert_eq!(state.history_source(), None);
         assert_eq!(state.source(), Source::Account);
         let mut output = ctx.run_ui(
@@ -415,13 +415,15 @@ mod tests {
             ctx.enable_accesskit();
             youtfast_appearance::theme::install_fonts(&ctx);
             let mut state = State::default();
-            state.library.history = (0..5)
-                .map(|index| Watched {
-                    video: Video::from_id(format!("history{index:04}")),
-                    at: 0,
-                    position: 0.0,
-                })
-                .collect();
+            state.library.set_history(
+                (0..5)
+                    .map(|index| Watched {
+                        video: Video::from_id(format!("history{index:04}")),
+                        at: 0,
+                        position: 0.0,
+                    })
+                    .collect(),
+            );
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.0))),

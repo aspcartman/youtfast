@@ -1178,13 +1178,7 @@ impl App {
             .items()
             .iter()
             .filter_map(|video| video.channel_id.clone())
-            .filter(|id| {
-                self.state
-                    .library
-                    .subscriptions
-                    .iter()
-                    .any(|channel| channel.id == *id)
-            })
+            .filter(|id| self.state.library.is_subscribed(id))
             .filter(|id| seen.insert(id.clone()))
             .take(12)
             .collect();
@@ -1202,7 +1196,7 @@ impl App {
             && let Some(known) = self
                 .state
                 .library
-                .subscriptions
+                .subscriptions()
                 .iter()
                 .find(|subscribed| subscribed.id == channel.id)
         {
@@ -1906,7 +1900,7 @@ mod tests {
 
         let parsed = youtfast_storage::backup::parse_reader(json.as_slice());
         assert!(state.prepare_import(parsed, started, current).is_none());
-        assert!(state.library.history.is_empty());
+        assert!(state.library.history().is_empty());
         assert!(state.notice.as_deref().unwrap().contains("Retry"));
         assert!(matches!(
             state.prepare_import(Ok(Import::default()), current, current),
@@ -1920,7 +1914,7 @@ mod tests {
         let mut old = Library::default();
         old.record_watch(Video::from_id("old-history".into()), 1);
         assert!(!state.accept_import(old, (0, 1, 0), 1, 2, &mut HashMap::new()));
-        assert!(state.library.history.is_empty());
+        assert!(state.library.history().is_empty());
         assert!(state.notice.unwrap().contains("Retry"));
     }
 
@@ -1930,7 +1924,7 @@ mod tests {
         let mut imported = Library::default();
         imported.toggle_watch_later(Video::from_id("wl000000001".into()));
         assert!(state.accept_import(imported, (2, 3, 1), 4, 4, &mut HashMap::new()));
-        assert_eq!(state.library.watch_later.len(), 1);
+        assert_eq!(state.library.watch_later().len(), 1);
         assert_eq!(
             state.notice.as_deref(),
             Some(

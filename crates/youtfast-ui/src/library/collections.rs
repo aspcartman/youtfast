@@ -53,7 +53,7 @@ pub fn watch_later(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     actions,
                 ),
             },
-            Source::Device if state.library.watch_later.is_empty() => results::nothing(
+            Source::Device if state.library.watch_later().is_empty() => results::nothing(
                 ui,
                 state,
                 tr(locale, "Save videos from their page").as_ref(),

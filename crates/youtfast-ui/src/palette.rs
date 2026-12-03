@@ -489,7 +489,7 @@ pub fn candidate_items(state: &State, status: Option<&Status>) -> Vec<PaletteIte
 
     // 5. Recent history entries
     let history_category = tr(locale, "History").into_owned();
-    for watched in state.library.history.iter().take(RECENT_HISTORY_LIMIT) {
+    for watched in state.library.history().iter().take(RECENT_HISTORY_LIMIT) {
         let label = if watched.video.title.trim().is_empty() {
             watched.video.id.clone()
         } else {

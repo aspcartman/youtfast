@@ -56,12 +56,12 @@ pub fn seeds(history: &[Watched]) -> Vec<Seed> {
 
 /// Like [`seeds`], skipping videos hidden or from channels blocked in `library`.
 pub fn seeds_for_library(library: &Library) -> Vec<Seed> {
-    seeds_filtered(&library.history, |video| library.is_hidden(video))
+    seeds_filtered(library.history(), |video| library.is_hidden(video))
 }
 
 /// Whether the device history has any video that can seed recommendations.
 pub fn has_eligible_history(library: &Library) -> bool {
-    eligible_watches(&library.history, |video| library.is_hidden(video))
+    eligible_watches(library.history(), |video| library.is_hidden(video))
         .next()
         .is_some()
 }
@@ -144,8 +144,8 @@ fn taste_filtered(
 /// Like [`taste`], populated with `library`'s hidden videos and blocked channels.
 pub fn taste_for_library(library: &Library) -> Taste {
     let mut t = taste_filtered(
-        &library.history,
-        &library.subscriptions,
+        library.history(),
+        library.subscriptions(),
         |video| library.is_hidden(video),
         |id| library.is_channel_blocked(id),
     );
@@ -852,18 +852,19 @@ mod tests {
             name: "Blocked".into(),
             avatar: None,
         };
-        library.subscriptions.push(blocked.clone());
+        library.push_subscription(blocked.clone());
         assert!(library.block_channel(blocked));
         assert!(library.hide_video("hidden-watch".into()));
-        library.history.push(watched("hidden-watch", "UCside", 0.0));
-        library.history.extend(
+        let mut history = vec![watched("hidden-watch", "UCside", 0.0)];
+        history.extend(
             (0..AFFINITY_WATCHES).map(|i| watched(&format!("blocked-{i}"), "UCblocked", 0.0)),
         );
-        library.history.extend([
+        history.extend([
             watched("first", "UCgood", 0.0),
             watched("second", "UCgood", 0.0),
             watched("third", "UCside", 0.0),
         ]);
+        library.set_history(history);
 
         let taste = taste_for_library(&library);
         assert_eq!(taste.channels.len(), 2);

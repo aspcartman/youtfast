@@ -68,7 +68,7 @@ pub fn subscriptions(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                     subscription_body(ui, state, &visible, &activity, false, true, actions);
                 }
             },
-            Source::Device if state.library.subscriptions.is_empty() => results::nothing(
+            Source::Device if state.library.subscriptions().is_empty() => results::nothing(
                 ui,
                 state,
                 tr(locale, "Subscribe from a video's page or import a Takeout").as_ref(),
@@ -931,11 +931,11 @@ mod tests {
             library: youtfast_storage::library::Library::default(),
             ..State::default()
         };
-        state.library.subscriptions = vec![Channel {
+        state.library.set_subscriptions(vec![Channel {
             id: "UC_ok".into(),
             name: "OK Channel".into(),
             avatar: None,
-        }];
+        }]);
         let mut watched_vid = Video::from_id("wat00000001".into());
         watched_vid.title = "Already Watched Video".into();
         watched_vid.channel = Some("OK Channel".into());

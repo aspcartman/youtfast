@@ -77,7 +77,7 @@ impl HistoryKey {
     fn of(state: &State) -> Self {
         Self {
             library: state.library.history_stamp(),
-            device_len: state.library.history.len(),
+            device_len: state.library.history().len(),
             account: state.account_history_generation,
             account_len: state.account_history.items().len(),
             source: state.history_source(),
@@ -98,7 +98,7 @@ impl HistoryKey {
     /// Whether `state` would give the same key, without building one.
     fn is_current(&self, state: &State) -> bool {
         self.library == state.library.history_stamp()
-            && self.device_len == state.library.history.len()
+            && self.device_len == state.library.history().len()
             && self.account == state.account_history_generation
             && self.account_len == state.account_history.items().len()
             && self.source == state.history_source()
@@ -106,6 +106,39 @@ impl HistoryKey {
             && self.query == state.history_query
             && self.requested_at == state.history_requested_at
             && self.day == Self::day(state)
+    }
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct AccountSubscriptionsIndex {
+    ptr: usize,
+    len: usize,
+    first_id: String,
+    last_id: String,
+    ids: HashSet<String>,
+}
+
+impl AccountSubscriptionsIndex {
+    fn ensure(&mut self, items: &[Channel]) {
+        let ptr = items.as_ptr() as usize;
+        let len = items.len();
+        let first_id = items.first().map_or("", |c| c.id.as_str());
+        let last_id = items.last().map_or("", |c| c.id.as_str());
+        if self.ptr == ptr
+            && self.len == len
+            && self.first_id == first_id
+            && self.last_id == last_id
+        {
+            return;
+        }
+        self.ptr = ptr;
+        self.len = len;
+        self.first_id.clear();
+        self.first_id.push_str(first_id);
+        self.last_id.clear();
+        self.last_id.push_str(last_id);
+        self.ids = items.iter().map(|channel| channel.id.clone()).collect();
     }
 }
 
@@ -193,6 +226,8 @@ pub struct State {
     /// The signed-in account's lists, each with the next page's
     /// directions and a page on its way (or its error).
     pub account_subscriptions: Listing<Channel>,
+    #[doc(hidden)]
+    pub account_subscriptions_index: std::cell::RefCell<AccountSubscriptionsIndex>,
     pub subscriptions_more: Option<innertube::More>,
     pub subscriptions_more_state: Fetch<()>,
     pub account_history: Listing<HistoryRow>,
@@ -620,7 +655,7 @@ impl State {
         let mut rows = match self.history_source() {
             None => history::merge(
                 self.account_history.items(),
-                &self.library.history,
+                self.library.history(),
                 self.history_requested_at.unwrap_or_else(util::now),
             ),
             Some(Source::Device) => self
@@ -633,7 +668,7 @@ impl State {
                 })
                 .collect(),
             Some(Source::Account) if self.merged_history() => {
-                history::account_rows(self.account_history.items(), &self.library.history)
+                history::account_rows(self.account_history.items(), self.library.history())
             }
             Some(Source::Account) => self
                 .account_history
@@ -667,7 +702,7 @@ impl State {
             let entries = youtfast_logic::history::entries(
                 &rows,
                 self.account_history.items(),
-                &self.library.history,
+                self.library.history(),
             );
             let runs = youtfast_logic::history::runs(&entries);
             *self.history_cache.borrow_mut() = Some(HistoryCache {
@@ -689,9 +724,9 @@ impl State {
         use youtfast_logic::history::Origin;
         let device = entry
             .device
-            .and_then(|index| self.library.history.get(index));
+            .and_then(|index| self.library.history().get(index));
         let video = match entry.video {
-            Origin::Device(index) => &self.library.history[index].video,
+            Origin::Device(index) => &self.library.history()[index].video,
             Origin::Account(index) => &self.account_history.items()[index].video,
         };
         youtfast_logic::history::Row {
@@ -755,19 +790,22 @@ impl State {
     /// Whether the account (when its list is known) or this device
     /// subscribes to the channel.
     pub fn subscribed_in_account(&self, channel_id: &str) -> bool {
-        self.account_subscriptions
-            .items()
-            .iter()
-            .any(|channel| channel.id == channel_id)
+        let items = self.account_subscriptions.items();
+        let mut index = self.account_subscriptions_index.borrow_mut();
+        index.ensure(items);
+        index.ids.contains(channel_id)
     }
 
     /// The library's subscriptions the account does not have; the feed and
     /// the alerts check read these by RSS.
     pub fn device_only_subscriptions(&self) -> Vec<Channel> {
+        let items = self.account_subscriptions.items();
+        let mut index = self.account_subscriptions_index.borrow_mut();
+        index.ensure(items);
         self.library
-            .subscriptions
+            .subscriptions()
             .iter()
-            .filter(|channel| !self.subscribed_in_account(&channel.id))
+            .filter(|channel| !index.ids.contains(&channel.id))
             .cloned()
             .collect()
     }
@@ -791,7 +829,7 @@ impl State {
     pub fn subscription_list(&self) -> &[Channel] {
         match self.source() {
             Source::Account => self.account_subscriptions.items(),
-            Source::Device => &self.library.subscriptions,
+            Source::Device => self.library.subscriptions(),
         }
     }
 
@@ -820,7 +858,7 @@ impl State {
         let mut seen_videos: HashSet<&str> = HashSet::new();
         for (rank, video) in self
             .library
-            .history
+            .history()
             .iter()
             .map(|watched| &watched.video)
             .chain(account_history.iter().map(|row| &row.video))
@@ -928,7 +966,7 @@ impl State {
     pub fn watch_later_list(&self) -> &[Video] {
         match self.source() {
             Source::Account => self.account_watch_later.items(),
-            Source::Device => &self.library.watch_later,
+            Source::Device => self.library.watch_later(),
         }
     }
 
@@ -996,7 +1034,7 @@ mod subscription_state_tests {
     #[test]
     fn visible_subscriptions_filters_by_handle_or_bio_and_sorts_by_activity() {
         let mut state = State::default();
-        state.library.subscriptions = vec![
+        state.library.set_subscriptions(vec![
             Channel {
                 id: "UC_alpha".into(),
                 name: "Alpha Channel".into(),
@@ -1012,7 +1050,7 @@ mod subscription_state_tests {
                 name: "Gamma Notes".into(),
                 avatar: None,
             },
-        ];
+        ]);
         state.merge_channel_meta(
             "UC_beta".into(),
             ChannelMeta {
@@ -1205,7 +1243,7 @@ mod subscription_state_tests {
         let v_hidden = make_video("hd000000001", "UC_ok");
         let v_blocked = make_video("bl000000001", "UC_bad");
 
-        state.library.subscriptions = vec![
+        state.library.set_subscriptions(vec![
             Channel {
                 id: "UC_ok".into(),
                 name: "OK Channel".into(),
@@ -1216,7 +1254,7 @@ mod subscription_state_tests {
                 name: "Bad Channel".into(),
                 avatar: None,
             },
-        ];
+        ]);
         state.feed = Listing::Ready(vec![
             v_ok.clone(),
             v_watched.clone(),
@@ -2295,7 +2333,7 @@ impl App {
                     .save_file();
                 self.backend.send(Command::ExportOpml(
                     Box::pin(picked),
-                    self.state.library.subscriptions.clone(),
+                    self.state.library.subscriptions().to_vec(),
                 ));
             }
             Action::ImportBackup => {

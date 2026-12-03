@@ -340,13 +340,15 @@ mod tests {
             youtfast_appearance::theme::install_fonts(&ctx);
             let mut state = State::default();
             if kind == 0 {
-                state.library.subscriptions = (0..20_000)
-                    .map(|index| Channel {
-                        id: format!("UC{index:022}"),
-                        name: format!("Channel {index}"),
-                        avatar: Some(format!("https://i.ytimg.com/synthetic-avatar-{index}")),
-                    })
-                    .collect();
+                state.library.set_subscriptions(
+                    (0..20_000)
+                        .map(|index| Channel {
+                            id: format!("UC{index:022}"),
+                            name: format!("Channel {index}"),
+                            avatar: Some(format!("https://i.ytimg.com/synthetic-avatar-{index}")),
+                        })
+                        .collect(),
+                );
             } else if kind == 1 {
                 state.playlists = Listing::Ready(
                     (0..1000)
@@ -382,7 +384,7 @@ mod tests {
                             0 => channel_rows(
                                 ui,
                                 &state,
-                                &state.library.subscriptions,
+                                state.library.subscriptions(),
                                 true,
                                 &mut actions,
                             ),

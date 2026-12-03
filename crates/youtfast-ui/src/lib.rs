@@ -743,7 +743,7 @@ fn sidebar_channels(ui: &mut egui::Ui, state: &State, collapsed: bool, actions: 
 
     let channels = match state.account_subscriptions.items() {
         channels if state.signed_in() && !channels.is_empty() => channels,
-        _ => state.library.subscriptions.as_slice(),
+        _ => state.library.subscriptions(),
     };
     if channels.is_empty() {
         return;
@@ -1999,8 +1999,7 @@ mod tests {
         };
         state
             .library
-            .subscriptions
-            .push(youtfast_core::model::Channel {
+            .push_subscription(youtfast_core::model::Channel {
                 id: "UC123".into(),
                 name: "Channel".into(),
                 avatar: None,

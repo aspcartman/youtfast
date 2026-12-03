@@ -98,13 +98,15 @@ fn history(query: &str) -> State {
     state.settings.history_sync = HistorySync::Merged;
     state.history_filter = HistoryFilter::All;
     state.history_query = query.to_owned();
-    state.library.history = (0..1000)
-        .map(|index| Watched {
-            video: video(index, None),
-            at: now - index as i64 * HOUR * 2,
-            position: (index % 50) as f64 * 10.0,
-        })
-        .collect();
+    state.library.set_history(
+        (0..1000)
+            .map(|index| Watched {
+                video: video(index, None),
+                at: now - index as i64 * HOUR * 2,
+                position: (index % 50) as f64 * 10.0,
+            })
+            .collect(),
+    );
     state.account_history = Listing::Ready(
         (1000..1200)
             .map(|index| HistoryRow {
@@ -129,11 +131,11 @@ fn home() -> State {
     state.feed_shown = 400;
     state.feed_filter = FeedFilter::All;
     // An empty library would show the "Your feed is empty" welcome instead.
-    state.library.subscriptions = vec![Channel {
+    state.library.set_subscriptions(vec![Channel {
         id: "UC0000000000000000000001".to_owned(),
         name: "Channel 1".to_owned(),
         avatar: None,
-    }];
+    }]);
     state
 }
 
@@ -222,24 +224,28 @@ fn results() -> State {
 fn subscriptions() -> State {
     let now = youtfast_core::util::now();
     let mut state = state(View::Subscriptions);
-    state.library.subscriptions = (0usize..5_000)
-        .map(|index| Channel {
-            id: format!("UC{index:022}"),
-            name: if index.is_multiple_of(10) {
-                format!("Channel alpha {index}")
-            } else {
-                format!("Channel {index}")
-            },
-            avatar: None,
-        })
-        .collect();
-    state.library.history = (0..1_000)
-        .map(|index| Watched {
-            video: video(index, None),
-            at: now - index as i64 * HOUR,
-            position: 30.0,
-        })
-        .collect();
+    state.library.set_subscriptions(
+        (0usize..5_000)
+            .map(|index| Channel {
+                id: format!("UC{index:022}"),
+                name: if index.is_multiple_of(10) {
+                    format!("Channel alpha {index}")
+                } else {
+                    format!("Channel {index}")
+                },
+                avatar: None,
+            })
+            .collect(),
+    );
+    state.library.set_history(
+        (0..1_000)
+            .map(|index| Watched {
+                video: video(index, None),
+                at: now - index as i64 * HOUR,
+                position: 30.0,
+            })
+            .collect(),
+    );
     state.feed = Listing::Ready(videos(400, 3 * HOUR));
     state.subscriptions_query = "alpha".to_owned();
     state.subscriptions_sort = SubscriptionSort::Name;
@@ -248,7 +254,7 @@ fn subscriptions() -> State {
 
 fn watch_later() -> State {
     let mut state = state(View::WatchLater);
-    state.library.watch_later = videos(5_000, HOUR);
+    state.library.set_watch_later(videos(5_000, HOUR));
     state.watch_later_query = "alpha".to_owned();
     state
 }
@@ -292,9 +298,11 @@ fn watch_rich() -> State {
     let mut state = watch();
     let now = youtfast_core::util::now();
     // Non-matching IDs (offset by 100_000) exercise save_menu's worst-case scan.
-    state.library.watch_later = (0..5_000)
-        .map(|index| video(100_000 + index, Some(now - index as i64 * HOUR)))
-        .collect();
+    state.library.set_watch_later(
+        (0..5_000)
+            .map(|index| video(100_000 + index, Some(now - index as i64 * HOUR)))
+            .collect(),
+    );
     for p in 0..200 {
         if let Some(id) = state.library.create_playlist(&format!("Rich playlist {p}")) {
             for v in 0..100 {
@@ -322,11 +330,11 @@ fn home_for_you() -> State {
     state.for_you = Listing::Ready(videos(120, 3 * HOUR));
     state.for_you_source = Some(Source::Device);
     state.settings.recommendations.prefer_local = true;
-    state.library.subscriptions = vec![Channel {
+    state.library.set_subscriptions(vec![Channel {
         id: "UC0000000000000000000001".to_owned(),
         name: "Channel 1".to_owned(),
         avatar: None,
-    }];
+    }]);
     state
 }
 
@@ -338,13 +346,15 @@ fn palette_open() -> State {
     state.recent_searches = (0..20)
         .map(|index| format!("recent query {index}"))
         .collect();
-    state.library.history = (0..200)
-        .map(|index| Watched {
-            video: video(index, None),
-            at: now - index as i64 * HOUR,
-            position: 10.0,
-        })
-        .collect();
+    state.library.set_history(
+        (0..200)
+            .map(|index| Watched {
+                video: video(index, None),
+                at: now - index as i64 * HOUR,
+                position: 10.0,
+            })
+            .collect(),
+    );
     state
 }
 

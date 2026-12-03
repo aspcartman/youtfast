@@ -986,10 +986,7 @@ fn save_menu(ui: &mut Ui, state: &State, watching: &Video, actions: &mut Vec<Act
     let locale: Locale = state.settings.language;
     let palette = &state.palette;
     let local_watch_later = state.library.in_watch_later(&watching.id);
-    let local_playlist = state
-        .library
-        .playlists()
-        .any(|playlist| playlist.videos.iter().any(|v| v.id == watching.id));
+    let local_playlist = state.library.in_any_playlist(&watching.id);
     let account = state
         .save_targets
         .ready()

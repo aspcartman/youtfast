@@ -43,23 +43,29 @@ fn synthetic_video(index: usize, published_at: Option<i64>) -> Video {
 fn large_library(subs: usize, watch_later: usize, history: usize, playlists: usize) -> Library {
     let now = util::now();
     let mut library = Library::default();
-    library.subscriptions = (0..subs)
-        .map(|i| Channel {
-            id: format!("UC{i:022}"),
-            name: format!("Channel {i}"),
-            avatar: None,
-        })
-        .collect();
-    library.history = (0..history)
-        .map(|i| Watched {
-            video: synthetic_video(i, Some(now - i as i64 * HOUR)),
-            at: now - i as i64 * HOUR,
-            position: 42.0,
-        })
-        .collect();
-    library.watch_later = (0..watch_later)
-        .map(|i| synthetic_video(i, Some(now - i as i64 * HOUR)))
-        .collect();
+    library.set_subscriptions(
+        (0..subs)
+            .map(|i| Channel {
+                id: format!("UC{i:022}"),
+                name: format!("Channel {i}"),
+                avatar: None,
+            })
+            .collect(),
+    );
+    library.set_history(
+        (0..history)
+            .map(|i| Watched {
+                video: synthetic_video(i, Some(now - i as i64 * HOUR)),
+                at: now - i as i64 * HOUR,
+                position: 42.0,
+            })
+            .collect(),
+    );
+    library.set_watch_later(
+        (0..watch_later)
+            .map(|i| synthetic_video(i, Some(now - i as i64 * HOUR)))
+            .collect(),
+    );
     for p in 0..playlists {
         if let Some(id) = library.create_playlist(&format!("Playlist {p}")) {
             for v in 0..50 {
@@ -245,11 +251,7 @@ fn app_perf_baseline() {
     let wl_scan_ms = t0.elapsed().as_secs_f64() * 1_000.0;
     let t0 = Instant::now();
     for _ in 0..500 {
-        hits += usize::from(
-            scan_lib
-                .playlists()
-                .any(|p| p.videos.iter().any(|v| v.id == "missing0000")),
-        );
+        hits += usize::from(scan_lib.in_any_playlist("missing0000"));
     }
     let pl_scan_ms = t0.elapsed().as_secs_f64() * 1_000.0;
     assert_eq!(hits, 0);
@@ -300,8 +302,8 @@ fn app_perf_baseline() {
         })
         .collect();
     let taste = recommend::taste(
-        &state.library.history[..200],
-        &state.library.subscriptions[..100],
+        &state.library.history()[..200],
+        &state.library.subscriptions()[..100],
     );
     let preferences = Recommendations {
         topics: vec![

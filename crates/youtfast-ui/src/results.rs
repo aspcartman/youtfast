@@ -652,7 +652,7 @@ mod tests {
         state.feed_filter = FeedFilter::All;
         state.feed = Listing::Ready(vec![Video::from_id("synthetic00".into())]);
         state.feed_shown = 0;
-        state.library.subscriptions.push(Channel::default());
+        state.library.push_subscription(Channel::default());
         assert_eq!(
             click_label(&state, "Load more", None, super::super::library::home),
             [Action::LoadMore]
