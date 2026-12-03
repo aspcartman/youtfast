@@ -336,7 +336,7 @@ fn checked_line(state: &State) -> String {
             trf(
                 locale,
                 "Checked at {time}",
-                &[("time", clock.get(..5).unwrap_or(&clock).to_owned())],
+                &[("time", clock.get(..5).unwrap_or(&clock))],
             )
         }
         None => tr(locale, "Not checked yet").into_owned(),
@@ -350,7 +350,7 @@ fn checked_line(state: &State) -> String {
     line.push_str(&trf(
         locale,
         ", next check in {minutes} min",
-        &[("minutes", next.max(1).to_string())],
+        &[("minutes", &next.max(1).to_string())],
     ));
     line
 }

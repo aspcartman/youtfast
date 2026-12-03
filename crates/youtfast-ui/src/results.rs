@@ -301,7 +301,7 @@ pub fn loading(ui: &mut Ui, state: &State, what: &'static str) {
         RichText::new(trf(
             locale,
             "Loading {what}…",
-            &[("what", tr(locale, what).into_owned())],
+            &[("what", tr(locale, what).as_ref())],
         ))
         .color(state.palette.secondary),
     );
@@ -321,7 +321,7 @@ pub fn loading_content(ui: &mut Ui, state: &State, what: &'static str) {
         RichText::new(trf(
             locale,
             "Loading {what}…",
-            &[("what", tr(locale, what).into_owned())],
+            &[("what", tr(locale, what).as_ref())],
         ))
         .color(state.palette.secondary),
     );

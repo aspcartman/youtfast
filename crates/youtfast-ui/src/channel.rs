@@ -207,7 +207,7 @@ fn tab_label(tab: &ChannelTab, locale: Locale) -> String {
             if query.chars().count() > 24 {
                 short.push('…');
             }
-            trf(locale, "Search: {query}", &[("query", short)])
+            trf(locale, "Search: {query}", &[("query", &short)])
         }
     }
 }
@@ -328,7 +328,7 @@ fn videos(ui: &mut Ui, state: &State, tab: &ChannelTab, actions: &mut Vec<Action
                 &trf(
                     locale,
                     "No video on this channel matches “{query}”",
-                    &[("query", query.clone())],
+                    &[("query", query)],
                 ),
             ),
             _ => results::empty(
@@ -337,7 +337,7 @@ fn videos(ui: &mut Ui, state: &State, tab: &ChannelTab, actions: &mut Vec<Action
                 &trf(
                     locale,
                     "No content in {tab}",
-                    &[("tab", tr(locale, what).into_owned())],
+                    &[("tab", tr(locale, what).as_ref())],
                 ),
                 tr(locale, "This channel has not posted anything here yet").as_ref(),
             ),

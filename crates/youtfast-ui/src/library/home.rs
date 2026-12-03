@@ -1237,7 +1237,7 @@ fn short_card(
         response = response.on_hover_text(trf(
             locale,
             "Original title: {title}",
-            &[("title", video.title.clone())],
+            &[("title", &video.title)],
         ));
     }
     widgets::video_interactions(ui, &response, state, video, actions);

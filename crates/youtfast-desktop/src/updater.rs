@@ -259,7 +259,7 @@ pub fn notify_update_text(
             trf(
                 language,
                 "YouTFast updated to v{version}",
-                &[("version", version.to_owned())],
+                &[("version", version)],
             ),
             tr(
                 language,
@@ -272,7 +272,7 @@ pub fn notify_update_text(
             trf(
                 language,
                 "New major version: YouTFast v{version}",
-                &[("version", version.to_owned())],
+                &[("version", version)],
             ),
             tr(
                 language,
@@ -285,7 +285,7 @@ pub fn notify_update_text(
             trf(
                 language,
                 "YouTFast v{version} is available",
-                &[("version", version.to_owned())],
+                &[("version", version)],
             ),
             tr(
                 language,

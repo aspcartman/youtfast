@@ -270,10 +270,11 @@ fn app_perf_baseline() {
         len_sum += util::compact(987_654 + i).len();
         len_sum += util::thousands(123_456_789 + i).len();
         len_sum += util::duration(3_725.0 + (i % 60) as f64).len();
+        let count_str = i.to_string();
         len_sum += youtfast_i18n::format(
             locale,
             "Notifications: {count} new",
-            &[("count", i.to_string())],
+            &[("count", count_str.as_str())],
         )
         .len();
     }

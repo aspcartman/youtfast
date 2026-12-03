@@ -9,9 +9,9 @@ mod rich_text;
 mod video;
 
 pub use controls::{
-    ButtonStyle, SearchField, TextInputConfig, button, chip, icon_button, icon_text_button,
-    label_pill, nav_item, paint_switch, search_field, search_field_with_submit, segmented_control,
-    status_pill, subscribe, text_input, toggle_chip,
+    ButtonStyle, SearchField, TextInputConfig, button, chip, icon_button, icon_button_lazy,
+    icon_text_button, label_pill, nav_item, paint_switch, search_field, search_field_with_submit,
+    segmented_control, status_pill, subscribe, text_input, toggle_chip,
 };
 pub use playlist::{playlist_card, playlist_card_height, playlist_row};
 pub use rich_text::{rich_text, spans_truncated};
@@ -180,11 +180,12 @@ pub fn spinner(ui: &mut Ui, size: f32) {
 pub fn loading(ui: &mut Ui, palette: &Palette, what: &'static str, locale: Locale) {
     ui.horizontal(|ui| {
         spinner(ui, 16.0);
+        let what_tr = tr(locale, what);
         ui.label(
             egui::RichText::new(trf(
                 locale,
                 "Loading {what}…",
-                &[("what", tr(locale, what).into_owned())],
+                &[("what", what_tr.as_ref())],
             ))
             .font(theme::regular(13.0))
             .color(palette.secondary),
@@ -447,7 +448,7 @@ pub fn video_count_label(count: u64, locale: Locale) -> String {
         "{count} videos",
         count.min(u32::MAX as u64) as u32,
     );
-    youtfast_i18n::interpolate(&label, &[("count", util::thousands(count))])
+    youtfast_i18n::interpolate(&label, &[("count", &util::thousands(count))])
 }
 
 /// Compact count label using catalog plural rules (`1.2M`, `340`, `2`, …).
@@ -459,7 +460,7 @@ pub fn compact_count_label(
 ) -> String {
     let phrase =
         youtfast_i18n::ngettext(locale, singular, plural, count.min(u32::MAX as u64) as u32);
-    youtfast_i18n::interpolate(&phrase, &[("count", util::compact(count))])
+    youtfast_i18n::interpolate(&phrase, &[("count", &util::compact(count))])
 }
 
 /// How many cards of at least `min` wide fit a row `available` wide, with

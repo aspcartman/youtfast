@@ -200,13 +200,13 @@ fn history_row(
         let mut note = trf(
             locale,
             "Watched {age}",
-            &[("age", util::ago(watched.at, now, locale))],
+            &[("age", &util::ago(watched.at, now, locale))],
         );
         if watched.position > 0.0 {
             note.push_str(&trf(
                 locale,
                 " · left at {time}",
-                &[("time", util::duration(watched.position))],
+                &[("time", &util::duration(watched.position))],
             ));
         }
         note

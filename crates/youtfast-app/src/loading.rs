@@ -210,14 +210,17 @@ impl State {
         self.library = library;
         self.feed = Listing::Idle;
         self.invalidate_local_for_you(generations);
+        let subs_str = subscriptions.to_string();
+        let hist_str = history.to_string();
+        let wl_str = watch_later.to_string();
         self.notice = Some(if watch_later > 0 {
             youtfast_i18n::format(
                 self.settings.language,
                 "Imported {subscriptions} new subscriptions, {history} new videos of history, and {watch_later} Watch later videos.",
                 &[
-                    ("subscriptions", subscriptions.to_string()),
-                    ("history", history.to_string()),
-                    ("watch_later", watch_later.to_string()),
+                    ("subscriptions", subs_str.as_str()),
+                    ("history", hist_str.as_str()),
+                    ("watch_later", wl_str.as_str()),
                 ],
             )
         } else {
@@ -225,8 +228,8 @@ impl State {
                 self.settings.language,
                 "Imported {subscriptions} new subscriptions and {history} new videos of history.",
                 &[
-                    ("subscriptions", subscriptions.to_string()),
-                    ("history", history.to_string()),
+                    ("subscriptions", subs_str.as_str()),
+                    ("history", hist_str.as_str()),
                 ],
             )
         });

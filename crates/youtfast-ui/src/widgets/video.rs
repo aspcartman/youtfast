@@ -378,7 +378,7 @@ fn video_row_sized(
         response = response.on_hover_text(trf(
             locale,
             "Original title: {title}",
-            &[("title", video.title.clone())],
+            &[("title", &video.title)],
         ));
     }
     response
@@ -702,7 +702,7 @@ pub fn video_card(
         response = response.on_hover_text(trf(
             locale,
             "Original title: {title}",
-            &[("title", video.title.clone())],
+            &[("title", &video.title)],
         ));
     }
     response

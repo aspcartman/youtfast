@@ -239,12 +239,15 @@ fn top_bar(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                     if cast_button.clicked() {
                         actions.push(Action::Cast(youtfast_cast::Action::Open));
                     }
-                    let hint = trf(
-                        locale,
-                        "Notifications: {count} new",
-                        &[("count", state.alerts.len().to_string())],
-                    );
-                    let bell = widgets::icon_button(ui, Icon::Bell, 20.0, &hint);
+                    let alerts_count = state.alerts.len();
+                    let bell = widgets::icon_button_lazy(ui, Icon::Bell, 20.0, move || {
+                        let count = alerts_count.to_string();
+                        trf(
+                            locale,
+                            "Notifications: {count} new",
+                            &[("count", count.as_str())],
+                        )
+                    });
                     if !state.alerts.is_empty() {
                         ui.painter().circle_filled(
                             bell.rect.right_top() + vec2(-5.0, 5.0),

@@ -313,7 +313,7 @@ fn shorts(
                 trf(
                     locale,
                     "Original title: {title}",
-                    &[("title", watching.title.clone())],
+                    &[("title", &watching.title)],
                 )
             } else {
                 watching.title.clone()
@@ -552,7 +552,7 @@ fn about_video(
         title_response.on_hover_text(trf(
             locale,
             "Original title: {title}",
-            &[("title", original_title)],
+            &[("title", &original_title)],
         ));
     }
     let members_only = state
@@ -644,7 +644,7 @@ fn channel_line(
                             RichText::new(trf(
                                 locale,
                                 "{count} subscribers",
-                                &[("count", util::compact(count))],
+                                &[("count", &util::compact(count))],
                             ))
                             .font(theme::regular(13.0))
                             .color(palette.secondary),
@@ -944,7 +944,7 @@ fn share_menu(
                     RichText::new(trf(
                         locale,
                         "Start at {time}",
-                        &[("time", util::duration(position))],
+                        &[("time", &util::duration(position))],
                     ))
                     .font(theme::regular(14.0)),
                 )
@@ -1149,13 +1149,13 @@ fn description(ui: &mut Ui, state: &State, watching: &Video, actions: &mut Vec<A
             trf(
                 locale,
                 "{count} watching now",
-                &[("count", util::thousands(views))],
+                &[("count", &util::thousands(views))],
             )
         } else if open {
             trf(
                 locale,
                 "{count} views",
-                &[("count", util::thousands(views))],
+                &[("count", &util::thousands(views))],
             )
         } else {
             util::views(views, locale)
@@ -1269,7 +1269,7 @@ fn comments(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         Some(count) => trf(
             locale,
             "{count} comments",
-            &[("count", util::thousands(count as u64))],
+            &[("count", &util::thousands(count as u64))],
         ),
         None => tr(locale, "Comments").into_owned(),
     };
@@ -1569,7 +1569,7 @@ fn comment_footer(ui: &mut Ui, state: &State, comment: &CommentRow, actions: &mu
                 trf(
                     locale,
                     "{count} replies",
-                    &[("count", comment.replies.to_string())],
+                    &[("count", &comment.replies.to_string())],
                 )
             };
             ui.add_space(8.0);

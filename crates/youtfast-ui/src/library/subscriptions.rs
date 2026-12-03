@@ -741,7 +741,7 @@ fn paint_card_preview_strip(
             trf(
                 locale,
                 "Original title: {title}",
-                &[("title", video.title.clone())],
+                &[("title", &video.title)],
             )
         } else {
             video.title.clone()

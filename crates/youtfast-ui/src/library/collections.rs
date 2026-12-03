@@ -514,13 +514,9 @@ pub fn page(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                             }
                         } else if deleting {
                             ui.label(
-                                RichText::new(trf(
-                                    locale,
-                                    "Delete “{name}”?",
-                                    &[("name", title.clone())],
-                                ))
-                                .font(theme::medium(14.0))
-                                .color(state.palette.red),
+                                RichText::new(trf(locale, "Delete “{name}”?", &[("name", &title)]))
+                                    .font(theme::medium(14.0))
+                                    .color(state.palette.red),
                             );
                             if widgets::button(
                                 ui,
@@ -606,7 +602,7 @@ pub fn page(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                     trf(
                                         locale,
                                         "{number} · Playing",
-                                        &[("number", (index + 1).to_string())],
+                                        &[("number", &(index + 1).to_string())],
                                     )
                                 } else {
                                     format!("{}", index + 1)
