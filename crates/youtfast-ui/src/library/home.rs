@@ -309,6 +309,20 @@ struct RecommendationPanelState {
     custom_open: Option<bool>,
 }
 
+#[cfg(test)]
+pub(crate) fn open_recommendation_panel(ctx: &egui::Context) {
+    let panel_id = egui::Id::new("local recommendation settings panel");
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            panel_id,
+            RecommendationPanelState {
+                open: true,
+                custom_open: Some(true),
+            },
+        );
+    });
+}
+
 fn recommendation_controls(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
     let palette = &state.palette;

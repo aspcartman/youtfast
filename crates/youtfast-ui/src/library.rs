@@ -12,6 +12,8 @@ pub use collections::{liked, page, playlists, watch_later};
 pub use history::history;
 pub use home::home;
 #[cfg(test)]
+pub(crate) use home::open_recommendation_panel;
+#[cfg(test)]
 pub(super) use subscriptions::channel_rows;
 pub(super) use subscriptions::channel_rows_content;
 pub use subscriptions::subscriptions;
