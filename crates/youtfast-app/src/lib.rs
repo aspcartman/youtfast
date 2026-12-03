@@ -9,7 +9,8 @@ use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
 use youtfast_appearance::theme::{self, Palette};
 use youtfast_backend::{
-    Backend, Command, CommentsKey, Event, Payload, Request, SignInMethod, Slot, TopicSearchConsent,
+    Backend, Command, CommentsKey, Event, ForYouRequest, Payload, Request, SignInMethod, Slot,
+    TopicSearchConsent,
 };
 use youtfast_core::model::{
     AccountSource, Channel, ChannelAbout, ChannelHeader, ChannelMeta, ChannelTab, CommentRow,
@@ -1732,7 +1733,7 @@ impl App {
                 token,
                 result,
             } => self.on_comments(generation, key, token, result),
-            Event::Imported { result, revision } => self.on_imported(result, revision),
+            Event::Imported { result, revision } => self.on_imported(*result, revision),
             Event::ImportMerged {
                 library,
                 counts,
@@ -1837,7 +1838,7 @@ impl App {
                 release,
                 auto,
                 result,
-            } => self.on_update_installed(release, auto, result),
+            } => self.on_update_installed(*release, auto, result),
             Event::CheckDeviceSync { generation } => {
                 if self.device_sync_is_current(generation) {
                     if matches!(self.state.sync_status, SyncStatus::Syncing) {
@@ -2508,7 +2509,7 @@ impl App {
                         self.state.update =
                             youtfast_desktop::updater::UpdateState::Installing(release.clone());
                         self.backend.send(Command::InstallUpdate {
-                            release,
+                            release: Box::new(release),
                             auto: false,
                         });
                     } else {
@@ -2555,7 +2556,7 @@ impl App {
                         self.state.update =
                             youtfast_desktop::updater::UpdateState::Installing(release.clone());
                         self.backend.send(Command::InstallUpdate {
-                            release,
+                            release: Box::new(release),
                             auto: true,
                         });
                     } else if matches!(
@@ -2620,16 +2621,17 @@ impl App {
 
     fn on_update_checked(
         &mut self,
-        result: Result<Option<youtfast_desktop::updater::ReleaseInfo>, String>,
+        result: Result<Option<Box<youtfast_desktop::updater::ReleaseInfo>>, String>,
         manual: bool,
     ) {
         use youtfast_desktop::updater::{UpdateState, should_auto_install};
         match result {
             Ok(Some(release)) => {
+                let release = *release;
                 if should_auto_install(self.state.settings.auto_update, &release) {
                     self.state.update = UpdateState::Installing(release.clone());
                     self.backend.send(Command::InstallUpdate {
-                        release,
+                        release: Box::new(release),
                         auto: true,
                     });
                 } else {

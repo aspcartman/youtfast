@@ -84,6 +84,17 @@ pub enum Slot {
     ForYou,
 }
 
+/// Payload for [`Request::ForYou`], boxed to keep [`Request`] and [`Command`] compact.
+pub struct ForYouRequest {
+    pub account: bool,
+    /// Local ranking edits must not fetch any missing candidate pages.
+    pub cache_only: bool,
+    pub seeds: Vec<youtfast_logic::recommend::Seed>,
+    pub taste: youtfast_logic::recommend::Taste,
+    pub preferences: youtfast_storage::settings::Recommendations,
+    pub topic_search_consent: TopicSearchConsent,
+}
+
 pub enum Request {
     Search {
         query: String,
@@ -142,17 +153,9 @@ pub enum Request {
     Shorts {
         channels: Vec<String>,
     },
-    /// Home's For you: the account's recommendations when `account` and
+    /// Home's For you: the account's when `account` and
     /// it has some, else the seeds' related videos ranked by the taste.
-    ForYou {
-        account: bool,
-        /// Local ranking edits must not fetch any missing candidate pages.
-        cache_only: bool,
-        seeds: Vec<youtfast_logic::recommend::Seed>,
-        taste: youtfast_logic::recommend::Taste,
-        preferences: youtfast_storage::settings::Recommendations,
-        topic_search_consent: TopicSearchConsent,
-    },
+    ForYou(Box<ForYouRequest>),
 }
 
 pub enum Payload {
@@ -162,7 +165,7 @@ pub enum Payload {
         more: Option<innertube::More>,
     },
     PlaylistPage {
-        details: innertube::PlaylistDetails,
+        details: Box<innertube::PlaylistDetails>,
         items: Vec<Video>,
         more: Option<innertube::More>,
     },
@@ -196,14 +199,14 @@ pub enum Payload {
     },
     /// A channel tab's first page: the header plus videos or playlists.
     ChannelPage {
-        header: ChannelHeader,
+        header: Box<ChannelHeader>,
         items: PageItems,
         more: Option<youtfast_youtube::innertube::More>,
     },
     /// A channel's About tab.
     About {
         header: Option<Box<ChannelHeader>>,
-        about: ChannelAbout,
+        about: Box<ChannelAbout>,
     },
     /// Home's For you, and whether it is the account's own.
     ForYou {
@@ -287,7 +290,7 @@ pub enum Command {
     },
     MergeImport {
         library: Box<Library>,
-        import: Import,
+        import: Box<Import>,
         revision: u64,
     },
     /// The account's rating of a video.
@@ -351,7 +354,7 @@ pub enum Command {
     SetUpdateSchedule(bool),
     /// Download, verify SHA-256 and install `release`.
     InstallUpdate {
-        release: youtfast_desktop::updater::ReleaseInfo,
+        release: Box<youtfast_desktop::updater::ReleaseInfo>,
         auto: bool,
     },
     /// Show a desktop notification about a new or automatically installed version.
@@ -410,7 +413,7 @@ pub enum Event {
         result: Result<(Vec<youtfast_core::model::CommentRow>, Option<String>), String>,
     },
     Imported {
-        result: Result<Import, String>,
+        result: Box<Result<Import, String>>,
         revision: u64,
     },
     ImportMerged {
@@ -497,11 +500,11 @@ pub enum Event {
     /// The update timer fired; the app triggers a background check if idle.
     CheckUpdates,
     UpdateChecked {
-        result: Result<Option<youtfast_desktop::updater::ReleaseInfo>, String>,
+        result: Result<Option<Box<youtfast_desktop::updater::ReleaseInfo>>, String>,
         manual: bool,
     },
     UpdateInstalled {
-        release: youtfast_desktop::updater::ReleaseInfo,
+        release: Box<youtfast_desktop::updater::ReleaseInfo>,
         auto: bool,
         result: Result<youtfast_desktop::updater::InstallOutcome, String>,
     },

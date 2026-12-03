@@ -29,8 +29,8 @@ mod recommendation_cache;
 mod recommendation_requests;
 mod sync;
 pub use protocol::{
-    Command, CommentsKey, DeArrowConsent, Event, Payload, Request, SignInMethod, Slot,
-    TopicSearchConsent,
+    Command, CommentsKey, DeArrowConsent, Event, ForYouRequest, Payload, Request, SignInMethod,
+    Slot, TopicSearchConsent,
 };
 use recommendation_cache::{CandidateKey, RecommendationCache};
 use recommendation_requests::RecommendationRequests;
@@ -751,7 +751,7 @@ async fn handle(command: Command, context: Context) {
             .await
             .unwrap_or_else(|_| Err("Could not import this Takeout file.".into()));
             context.send(Event::Imported {
-                result: import,
+                result: Box::new(import),
                 revision,
             });
         }
@@ -805,7 +805,7 @@ async fn handle(command: Command, context: Context) {
             .await
             .unwrap_or_else(|_| Err("Could not import this backup file.".into()));
             context.send(Event::Imported {
-                result: import,
+                result: Box::new(import),
                 revision,
             });
         }
@@ -815,7 +815,7 @@ async fn handle(command: Command, context: Context) {
             revision,
         } => {
             match tokio::task::spawn_blocking(move || {
-                let counts = library.merge_with_watch_later(import);
+                let counts = library.merge_with_watch_later(*import);
                 Event::ImportMerged {
                     library,
                     counts,
@@ -943,7 +943,10 @@ async fn handle(command: Command, context: Context) {
             if result.is_err() {
                 log::warn!("update check failed");
             }
-            context.send(Event::UpdateChecked { result, manual });
+            context.send(Event::UpdateChecked {
+                result: result.map(|release| release.map(Box::new)),
+                manual,
+            });
         }
         Command::SetUpdateSchedule(enabled) => {
             let mut guard = context.update_timer.lock().await;
@@ -964,7 +967,7 @@ async fn handle(command: Command, context: Context) {
         }
         Command::InstallUpdate { release, auto } => {
             let cache_dir = context.dirs.cache.clone();
-            let to_install = release.clone();
+            let to_install = (*release).clone();
             let result = tokio::task::spawn_blocking(move || {
                 youtfast_desktop::updater::install_release(&to_install, &cache_dir)
             })
@@ -1232,13 +1235,13 @@ impl CandidateLookup {
         &self,
         key: CandidateKey,
         fetch: impl FnOnce(CandidateKey) -> F,
-    ) -> Result<Vec<Video>, String> {
+    ) -> Result<Arc<[Video]>, String> {
         match self.cache.get(&key) {
             Some(videos) => Ok(videos),
-            None if self.cache_only => Ok(Vec::new()),
+            None if self.cache_only => Ok(Arc::from([])),
             None => {
-                let videos = fetch(key.clone()).await?;
-                self.cache.store(key, videos.clone());
+                let videos: Arc<[Video]> = fetch(key.clone()).await?.into();
+                self.cache.store(key, Arc::clone(&videos));
                 Ok(videos)
             }
         }
@@ -1252,7 +1255,7 @@ async fn search_topic_pages<F: Future<Output = Result<Vec<Video>, String>>>(
     consent: &TopicSearchConsent,
     has_eligible: impl Fn(&[Video]) -> bool,
     fetch: impl Fn(CandidateKey) -> F,
-) -> Result<Vec<Video>, String> {
+) -> Result<Arc<[Video]>, String> {
     let key = |options| CandidateKey::Topic {
         query: query.to_owned(),
         options,
@@ -1260,7 +1263,7 @@ async fn search_topic_pages<F: Future<Output = Result<Vec<Video>, String>>>(
     let request = async |options| {
         tokio::select! {
             biased;
-            () = consent.revoked() => Ok(Vec::new()),
+            () = consent.revoked() => Ok(Arc::from([])),
             result = candidates.get_or_fetch(key(options), &fetch) => result,
         }
     };
@@ -1274,8 +1277,8 @@ async fn search_topic_pages<F: Future<Output = Result<Vec<Video>, String>>>(
 }
 
 enum LocalCandidateBatch {
-    History(f64, Result<Vec<Video>, String>),
-    Topic(usize, Result<Vec<Video>, String>),
+    History(f64, Result<Arc<[Video]>, String>),
+    Topic(usize, Result<Arc<[Video]>, String>),
 }
 
 /// The seeds' related videos and any active topic searches share a paced request
@@ -1466,8 +1469,8 @@ where
 }
 
 struct LocalCandidates {
-    history_related: Vec<(f64, Vec<Video>)>,
-    topics: Vec<Vec<Video>>,
+    history_related: Vec<(f64, Arc<[Video]>)>,
+    topics: Vec<Arc<[Video]>>,
     failure: Option<String>,
     topic_failure: Option<String>,
 }
@@ -1591,14 +1594,15 @@ async fn load(
             let (videos, more) = innertube::feed(rp, channels, account, &context.rss).await?;
             Payload::Feed { videos, more }
         }
-        Request::ForYou {
-            account,
-            cache_only,
-            seeds,
-            taste,
-            preferences,
-            topic_search_consent,
-        } => {
+        Request::ForYou(request) => {
+            let ForYouRequest {
+                account,
+                cache_only,
+                seeds,
+                taste,
+                preferences,
+                topic_search_consent,
+            } = *request;
             if account {
                 match innertube::recommended(rp).await {
                     Ok((videos, more)) if !videos.is_empty() => {
@@ -1717,7 +1721,7 @@ async fn load(
         Request::Playlist(id) => {
             let (details, items, more) = innertube::playlist_details(rp, &id).await?;
             Payload::PlaylistPage {
-                details,
+                details: Box::new(details),
                 items,
                 more,
             }
@@ -1726,7 +1730,7 @@ async fn load(
             youtfast_core::model::ChannelTab::Playlists => {
                 let (header, items, more) = innertube::channel_playlists_page(rp, &id).await?;
                 Payload::ChannelPage {
-                    header,
+                    header: Box::new(header),
                     items: PageItems::Playlists(items),
                     more,
                 }
@@ -1734,7 +1738,7 @@ async fn load(
             _ => {
                 let (header, items, more) = innertube::channel_tab(rp, &id, &tab, order).await?;
                 Payload::ChannelPage {
-                    header,
+                    header: Box::new(header),
                     items: PageItems::Videos(items),
                     more,
                 }
@@ -1744,7 +1748,7 @@ async fn load(
             let (header, about) = innertube::channel_about(rp, &id, needs_header).await?;
             Payload::About {
                 header: header.map(Box::new),
-                about,
+                about: Box::new(about),
             }
         }
         Request::More {
@@ -2629,7 +2633,7 @@ mod tests {
             let usable = videos.iter().any(|video| video.id == "usable");
             let mut tasks = tokio::task::JoinSet::new();
             tasks.spawn(async { LocalCandidateBatch::Topic(0, Err(ERROR.into())) });
-            tasks.spawn(async { LocalCandidateBatch::Topic(1, Ok(videos)) });
+            tasks.spawn(async { LocalCandidateBatch::Topic(1, Ok(videos.into())) });
             let result = rank_local_candidates(
                 tasks,
                 &taste,
@@ -3097,7 +3101,7 @@ mod tests {
         };
         candidates
             .cache
-            .store(fallback, vec![Video::from_id("cached_any".into())]);
+            .store(fallback, Arc::from([Video::from_id("cached_any".into())]));
         let reranked = local_recommendations(
             &candidates,
             Vec::new(),
@@ -3142,5 +3146,17 @@ mod tests {
             ..Recommendations::default()
         });
         assert_eq!(short.length, innertube::SearchLength::Short);
+    }
+
+    #[test]
+    fn protocol_enums_stay_compact() {
+        let req = std::mem::size_of::<Request>();
+        let pay = std::mem::size_of::<Payload>();
+        let cmd = std::mem::size_of::<Command>();
+        let evt = std::mem::size_of::<Event>();
+        assert!(req <= 128, "Request is {req}B");
+        assert!(pay <= 128, "Payload is {pay}B");
+        assert!(cmd <= 160, "Command is {cmd}B");
+        assert!(evt <= 176, "Event is {evt}B");
     }
 }

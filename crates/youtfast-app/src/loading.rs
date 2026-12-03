@@ -186,7 +186,7 @@ impl State {
         match result {
             Ok(import) => Some(Command::MergeImport {
                 library: Box::new(self.library.clone()),
-                import,
+                import: Box::new(import),
                 revision,
             }),
             Err(error) => {
@@ -561,14 +561,14 @@ impl App {
         self.request_with_intent(
             allow_probe,
             Slot::ForYou,
-            Request::ForYou {
+            Request::ForYou(Box::new(ForYouRequest {
                 account,
                 cache_only,
                 seeds,
                 taste,
                 preferences,
                 topic_search_consent,
-            },
+            })),
         );
     }
 
@@ -886,7 +886,7 @@ impl App {
                     more,
                 }),
             ) => {
-                state.fill_playlist(details, items, more);
+                state.fill_playlist(*details, items, more);
             }
             (Slot::Feed, Ok(Payload::Feed { videos, more })) => {
                 feed_page = Some(videos.clone());
@@ -957,13 +957,13 @@ impl App {
                 }),
             ) => {
                 self.open_channel = Some(header.id.clone());
-                state.fill_channel_page(header, items, more);
+                state.fill_channel_page(*header, items, more);
             }
             (Slot::Page, Ok(Payload::About { header, about })) => {
                 if let Some(header) = &header {
                     self.open_channel = Some(header.id.clone());
                 }
-                state.fill_channel_about(header.map(|header| *header), about);
+                state.fill_channel_about(header.map(|header| *header), *about);
             }
             (Slot::Page, Ok(Payload::More { items, more, .. })) => {
                 state.page_more = more;

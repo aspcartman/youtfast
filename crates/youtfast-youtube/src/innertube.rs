@@ -353,7 +353,7 @@ pub struct More {
     pub ours: bool,
     /// The channel whose own tab the list is: YouTube leaves the channel out
     /// of those videos, and a continuation page has no header to take it from.
-    pub owner: Option<Owner>,
+    pub owner: Option<Box<Owner>>,
 }
 
 /// The channel a channel tab's videos belong to.

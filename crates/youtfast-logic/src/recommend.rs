@@ -170,15 +170,15 @@ pub fn rank_with(
     preferences: &Recommendations,
     now: i64,
 ) -> Vec<Video> {
-    rank_combined(related, &[], taste, preferences, now)
+    rank_combined(related, &[] as &[Vec<Video>], taste, preferences, now)
 }
 
 /// Ranks history-based related videos together with explicit topic search
 /// buckets, interleaving active topics with history so one watched niche does
 /// not crowd out chosen topics.
-pub fn rank_combined(
-    history: &[(f64, Vec<Video>)],
-    topics: &[Vec<Video>],
+pub fn rank_combined<H: AsRef<[Video]>, T: AsRef<[Video]>>(
+    history: &[(f64, H)],
+    topics: &[T],
     taste: &Taste,
     preferences: &Recommendations,
     now: i64,
@@ -215,8 +215,8 @@ pub fn rank_combined(
     }
 }
 
-fn rank_history(
-    related: &[(f64, Vec<Video>)],
+fn rank_history<H: AsRef<[Video]>>(
+    related: &[(f64, H)],
     taste: &Taste,
     preferences: &Recommendations,
     muted: &[String],
@@ -227,7 +227,7 @@ fn rank_history(
     // repeatedly watched channel cannot overpower every filter preference.
     let mut scores: HashMap<String, (f64, f64, Video)> = HashMap::new();
     for (weight, videos) in related {
-        for (place, video) in videos.iter().enumerate() {
+        for (place, video) in videos.as_ref().iter().enumerate() {
             if !is_candidate(video, taste, preferences.duration, muted) {
                 continue;
             }
@@ -258,8 +258,8 @@ fn rank_history(
     finish_scored_lane(ranked, preferences.channels)
 }
 
-fn rank_topics(
-    topics: &[Vec<Video>],
+fn rank_topics<T: AsRef<[Video]>>(
+    topics: &[T],
     taste: &Taste,
     preferences: &Recommendations,
     muted: &[String],
@@ -271,6 +271,7 @@ fn rank_topics(
         .map(|videos| {
             let mut seen = HashSet::new();
             let ranked: Vec<(f64, Video)> = videos
+                .as_ref()
                 .iter()
                 .enumerate()
                 .filter(|(_, video)| {
@@ -717,14 +718,28 @@ mod tests {
             .collect::<Vec<_>>();
         let taste = Taste::default();
         assert_eq!(
-            rank_combined(&[], &candidates, &taste, &preferences, 0)[0].id,
+            rank_combined(
+                &[] as &[(f64, Vec<Video>)],
+                &candidates,
+                &taste,
+                &preferences,
+                0
+            )[0]
+            .id,
             "unrelated"
         );
 
         preferences.topics.push(RecommendationTopic::History);
         assert_eq!(preferences.topic_queries(false), queries);
         assert_eq!(
-            rank_combined(&[], &candidates, &taste, &preferences, 0)[0].id,
+            rank_combined(
+                &[] as &[(f64, Vec<Video>)],
+                &candidates,
+                &taste,
+                &preferences,
+                0
+            )[0]
+            .id,
             "history"
         );
     }
@@ -1056,7 +1071,7 @@ mod tests {
             vec![video("b1", "UCb"), video("b2", "UCb2")],
         ];
         let ids: Vec<String> = rank_combined(
-            &[],
+            &[] as &[(f64, Vec<Video>)],
             &topics,
             &Taste::default(),
             &Recommendations::default(),
