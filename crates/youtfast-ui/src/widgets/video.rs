@@ -141,8 +141,8 @@ fn compact_members_badge(ui: &Ui, thumbnail: Rect) {
 /// Uses a community thumbnail only after egui has decoded and uploaded it.
 pub(crate) fn video_thumbnail(ui: &Ui, state: &State, video: &Video) -> egui::Image<'static> {
     if let Some(url) = state.dearrow_thumbnail_url(video) {
-        let dearrow = youtfast_app::images::remote(ui, &url);
-        if youtfast_app::images::is_loaded(&url)
+        let (dearrow, status) = youtfast_app::images::remote_with_status(ui, &url);
+        if matches!(status, Some(Ok(_)))
             && matches!(
                 dearrow.load_for_size(ui.ctx(), egui::Vec2::ZERO),
                 Ok(egui::load::TexturePoll::Ready { .. })

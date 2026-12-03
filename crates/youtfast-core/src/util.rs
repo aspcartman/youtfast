@@ -179,6 +179,11 @@ impl Today {
         }
     }
 
+    /// Unix seconds at local midnight for caching date-bucketed listings.
+    pub fn today_start(&self) -> i64 {
+        self.today_start
+    }
+
     /// Which group a publish time belongs to, against this day's local
     /// clock: today, yesterday, the last seven days, the last month,
     /// earlier, or undated when the time is missing.

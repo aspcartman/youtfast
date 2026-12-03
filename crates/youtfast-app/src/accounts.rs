@@ -100,6 +100,7 @@ impl State {
         self.alerts_checking = false;
         self.last_checked = None;
         self.channel_info.clear();
+        self.channel_info_generation = self.channel_info_generation.wrapping_add(1);
         self.subscriptions_query.clear();
         self.subscriptions_sort = youtfast_core::model::SubscriptionSort::default();
     }
