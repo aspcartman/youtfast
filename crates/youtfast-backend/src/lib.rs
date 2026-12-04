@@ -867,15 +867,7 @@ async fn handle(command: Command, context: Context) {
             // notify-rust's zbus backend blocks on D-Bus; off the runtime.
             tokio::task::spawn_blocking(move || {
                 let (summary, body) = youtfast_logic::alerts::notify_text(&videos, language);
-                if let Err(error) = notify_rust::Notification::new()
-                    .appname("YouTFast")
-                    .summary(&summary)
-                    .body(&body)
-                    .icon("youtfast")
-                    .show()
-                {
-                    log::warn!("the desktop notification failed: {error}");
-                }
+                show_notification(&summary, &body);
             });
         }
         Command::ConfigureDeviceSync {
@@ -951,15 +943,7 @@ async fn handle(command: Command, context: Context) {
                     auto_installed,
                     language,
                 );
-                if let Err(error) = notify_rust::Notification::new()
-                    .appname("YouTFast")
-                    .summary(&summary)
-                    .body(&body)
-                    .icon("youtfast")
-                    .show()
-                {
-                    log::warn!("the desktop notification failed: {error}");
-                }
+                show_notification(&summary, &body);
             });
         }
         Command::DeArrowThumbnails { urls, consent } => {
@@ -1853,6 +1837,32 @@ fn signed_in(context: &Context, account: &Account) {
             Err(error) => log::warn!("videos will play signed out: {error}"),
         }
     });
+}
+
+/// Shows a desktop notification. Blocking (D-Bus on Linux): call it off the
+/// runtime.
+fn show_notification(summary: &str, body: &str) {
+    // macOS: without an application set, mac-notification-sys asks AppleScript
+    // for the bundle id of an app named "use_default" before its first
+    // notification, and macOS shows "Where is use_default?". Name ours once.
+    #[cfg(target_os = "macos")]
+    {
+        static APPLICATION: std::sync::Once = std::sync::Once::new();
+        APPLICATION.call_once(|| {
+            if let Err(error) = notify_rust::set_application("io.github.bcosta19.YouTFast") {
+                log::warn!("could not name the notifying application: {error}");
+            }
+        });
+    }
+    if let Err(error) = notify_rust::Notification::new()
+        .appname("YouTFast")
+        .summary(summary)
+        .body(body)
+        .icon("youtfast")
+        .show()
+    {
+        log::warn!("the desktop notification failed: {error}");
+    }
 }
 
 #[cfg(test)]
