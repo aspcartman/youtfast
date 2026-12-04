@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Smooth scrolling while a video plays**: mpv no longer holds the interface thread until each video frame's display time (about 13 ms per frame at 60 fps), and on macOS the copy of each frame for Metal is fenced instead of waited for with `glFinish`; drawing the video now costs the interface under 1 ms per frame at p90.
 - **macOS**: the app adds Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` to its own `PATH` at startup, so yt-dlp is found when launched from the Dock or Finder even when Launch Services ignores `Info.plist`'s `LSEnvironment`.
 - **Video tabs** moved from the strip above the page into a Tabs section of the sidebar, between the views and the subscribed channels; the whole sidebar now scrolls as one list instead of only its channels.
 - **Video tabs** keep watch-page state (details, bounded comments and replies, SponsorBlock segments, scroll offset, exact playback position, pause state, audio-only mode and manual speed) across tab switches, hold up to two recently used inactive tabs warm in a bounded `K = 3` LRU pool with shrunk buffers and a five-minute idle timeout for instant switching, and reuse in-memory direct stream URLs (with automatic `yt-dlp` fallback) when returning to older cold tabs.

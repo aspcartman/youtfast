@@ -741,6 +741,11 @@ impl RenderContext {
         // OpenGL's bottom-up rows like a default framebuffer: mpv flips for
         // that. If the picture ever shows upside down, this is the switch.
         let mut flip_y: c_int = 1;
+        // Never sleep until the frame's display time: this runs on the UI
+        // thread, and mpv's default (block) stalled every egui frame while a
+        // video played, making scrolling stutter. egui shows the frame on
+        // its next present anyway.
+        let mut block: c_int = 0;
         let mut params = [
             ffi::mpv_render_param {
                 type_: ffi::MPV_RENDER_PARAM_OPENGL_FBO,
@@ -749,6 +754,10 @@ impl RenderContext {
             ffi::mpv_render_param {
                 type_: ffi::MPV_RENDER_PARAM_FLIP_Y,
                 data: (&raw mut flip_y).cast(),
+            },
+            ffi::mpv_render_param {
+                type_: ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&raw mut block).cast(),
             },
             ffi::mpv_render_param {
                 type_: ffi::MPV_RENDER_PARAM_INVALID,
