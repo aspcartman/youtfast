@@ -29,6 +29,7 @@ are the distribution record.
 
 ### Fixed
 
+- **macOS colours on wide-gamut displays**: the window was left untagged, so macOS showed its sRGB colours unconverted on Display P3 screens and video looked oversaturated and orange next to a browser; wgpu-hal 30.0.2 tags it as sRGB.
 - **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
 - **Paste and copy in text fields**: the window's clipboard support was not built in, so Cmd/Ctrl+V pasted nothing into the search field.
 - **macOS**: launching no longer shows a "Where is use_default?" application picker; YouTFast names itself as the notifying application before its first notification.
