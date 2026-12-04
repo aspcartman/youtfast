@@ -583,6 +583,9 @@ fn suggestions(
 /// views as nav items (icon and label), then the channels subscribed to.
 /// Collapsed (`b`), it is a rail of the views' icons and the channels'
 /// avatars, each named on hover.
+/// How long the pointer rests on the collapsed rail before it unfolds.
+const SIDEBAR_HOVER_DELAY: f64 = 0.05;
+
 fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     // The watch page and narrow windows start folded to the rail; from the
     // toggle's first press the saved choice rules every page (#25).
@@ -603,7 +606,38 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     } else {
         spec.sidebar_open
     };
-    let draw_collapsed = width < (spec.sidebar_open + spec.sidebar_rail) * 0.5;
+    // Collapsed, the rail unfolds over the page once the pointer has rested
+    // on it for SIDEBAR_HOVER_DELAY, and folds back when the pointer leaves.
+    // The panel keeps reserving the rail's width, so the page (and a playing
+    // video) never reflows.
+    let ctx = ui.ctx().clone();
+    let hover_id = egui::Id::unique("sidebar-hover");
+    let unfold = {
+        let shown: egui::Rect = ctx
+            .data(|data| data.get_temp(hover_id))
+            .unwrap_or(egui::Rect::NOTHING);
+        let pointer_in = ctx
+            .pointer_hover_pos()
+            .is_some_and(|pos| shown.contains(pos));
+        let since_id = hover_id.with("since");
+        if collapsed && pointer_in {
+            let now = ctx.input(|input| input.time);
+            let since = ctx.data_mut(|data| *data.get_temp_mut_or(since_id, now));
+            let wait = SIDEBAR_HOVER_DELAY - (now - since);
+            if wait > 0.0 {
+                ctx.request_repaint_after_secs(wait as f32);
+            }
+            wait <= 0.0
+        } else {
+            ctx.data_mut(|data| data.remove::<f64>(since_id));
+            false
+        }
+    };
+    let unfold_t =
+        ctx.animate_bool_with_easing(hover_id.with("t"), unfold, egui::emath::easing::cubic_out);
+    let overlay = unfold_t > 0.0;
+    let drawn = egui::lerp(width..=spec.sidebar_open.max(width), unfold_t);
+    let draw_collapsed = drawn < (spec.sidebar_open + spec.sidebar_rail) * 0.5;
     let inset = spec.sidebar_inset;
     let outer_frame = if inset > 0 {
         Frame::new().fill(palette.window).inner_margin(Margin {
@@ -617,54 +651,91 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             .fill(palette.panel)
             .inner_margin(Margin::symmetric(12, 8))
     };
+    // The scroll offset the rail and the overlay share: each draws in its own
+    // scroll area, and the one shown takes it over when they swap.
+    let scroll_id = hover_id.with("scroll");
+    let swapped = ctx.data_mut(|data| {
+        let was = data.get_temp_mut_or(hover_id.with("overlay"), overlay);
+        std::mem::replace(was, overlay) != overlay
+    });
+    let mut draw_body = |ui: &mut egui::Ui| {
+        let mut draw_items = |ui: &mut egui::Ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            for (index, (icon, view, label, count)) in sidebar_items(state).into_iter().enumerate()
+            {
+                let selected = state.view == view
+                    || (view == View::Playlists && state.view == View::Playlist)
+                    || (view == View::Subscriptions && state.view == View::Channel);
+                if view == View::Account && index > 0 {
+                    ui.add_space(12.0);
+                }
+                if widgets::nav_item(ui, palette, icon, &label, count, selected, draw_collapsed)
+                    .clicked()
+                {
+                    actions.push(Action::Navigate(view));
+                }
+            }
+            video_tabs::sidebar_section(ui, state, draw_collapsed, actions);
+            sidebar_channels(ui, state, draw_collapsed, actions);
+        };
+        // One scroll area for the whole sidebar: views, tabs and channels.
+        let mut draw_contents = |ui: &mut egui::Ui| {
+            let mut scroll = egui::ScrollArea::vertical()
+                .id_salt("sidebar-scroll")
+                .auto_shrink([false, false]);
+            if swapped && let Some(offset) = ctx.data(|data| data.get_temp::<f32>(scroll_id)) {
+                scroll = scroll.vertical_scroll_offset(offset);
+            }
+            let output = scroll.show(ui, |ui| draw_items(ui));
+            ctx.data_mut(|data| data.insert_temp(scroll_id, output.state.clamped_offset().y));
+        };
+        if inset > 0 {
+            let card = Frame::new()
+                .fill(palette.panel)
+                .stroke(Stroke::new(1.0, widgets::hairline_color(palette)))
+                .corner_radius(CornerRadius::same(spec.sidebar_radius))
+                .inner_margin(Margin::symmetric(10, 10))
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    draw_contents(ui);
+                });
+            widgets::paint_specular_top(ui, palette, card.response.rect, spec.sidebar_radius);
+        } else {
+            draw_contents(ui);
+        }
+    };
     let panel_response = egui::Panel::left("sidebar")
         .exact_size(width + f32::from(inset))
         .resizable(false)
         .show_separator_line(false)
         .frame(outer_frame)
         .show(ui, |ui| {
-            let mut draw_items = |ui: &mut egui::Ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (index, (icon, view, label, count)) in
-                    sidebar_items(state).into_iter().enumerate()
-                {
-                    let selected = state.view == view
-                        || (view == View::Playlists && state.view == View::Playlist)
-                        || (view == View::Subscriptions && state.view == View::Channel);
-                    if view == View::Account && index > 0 {
-                        ui.add_space(12.0);
-                    }
-                    if widgets::nav_item(ui, palette, icon, &label, count, selected, draw_collapsed)
-                        .clicked()
-                    {
-                        actions.push(Action::Navigate(view));
-                    }
-                }
-                video_tabs::sidebar_section(ui, state, draw_collapsed, actions);
-                sidebar_channels(ui, state, draw_collapsed, actions);
-            };
-            // One scroll area for the whole sidebar: views, tabs and channels.
-            let mut draw_contents = |ui: &mut egui::Ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("sidebar-scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| draw_items(ui));
-            };
-            if inset > 0 {
-                let card = Frame::new()
-                    .fill(palette.panel)
-                    .stroke(Stroke::new(1.0, widgets::hairline_color(palette)))
-                    .corner_radius(CornerRadius::same(spec.sidebar_radius))
-                    .inner_margin(Margin::symmetric(10, 10))
-                    .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-                        draw_contents(ui);
-                    });
-                widgets::paint_specular_top(ui, palette, card.response.rect, spec.sidebar_radius);
-            } else {
-                draw_contents(ui);
+            if !overlay {
+                draw_body(ui);
             }
         });
+    let panel = panel_response.response.rect;
+    // Where the pointer keeps the sidebar unfolded next frame.
+    let shown = if overlay {
+        let size = egui::vec2(drawn + f32::from(inset), panel.height());
+        let area = egui::Area::new(hover_id.with("area"))
+            .order(egui::Order::Middle)
+            .fixed_pos(panel.min)
+            .show(&ctx, |ui| {
+                outer_frame
+                    .shadow(ctx.global_style().visuals.popup_shadow)
+                    .show(ui, |ui| {
+                        let inner = size - outer_frame.inner_margin.sum();
+                        ui.set_width(inner.x);
+                        ui.set_height(inner.y);
+                        draw_body(ui);
+                    });
+            });
+        area.response.rect
+    } else {
+        panel
+    };
+    ctx.data_mut(|data| data.insert_temp(hover_id, shown));
     if inset == 0 && spec.hairline_dividers {
         let rect = panel_response.response.rect;
         ui.painter().vline(
@@ -1734,6 +1805,52 @@ mod tests {
                 .iter()
                 .any(|action| matches!(action, Action::Enqueue { next: true, .. }))
         );
+    }
+
+    #[test]
+    fn the_collapsed_rail_unfolds_over_the_page_after_a_short_hover() {
+        let ctx = egui::Context::default();
+        let mut state = State::default();
+        state.settings.sidebar_collapsed = true;
+        let mut actions = Vec::new();
+        // One frame at `time` with the pointer at `pointer`: whether the
+        // labels are drawn, and the width the sidebar shows.
+        let mut frame = |time: f64, pointer: egui::Pos2| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1512.0, 906.0),
+                    )),
+                    time: Some(time),
+                    events: vec![egui::Event::PointerMoved(pointer)],
+                    ..Default::default()
+                },
+                |ui| show(ui, &mut state, None, None, &mut actions),
+            );
+            output.textures_delta.clear();
+            let labels = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text)
+                    if text.galley.text() == "Subscriptions" && text.pos.x < 240.0)
+            });
+            let shown: egui::Rect = ctx
+                .data(|data| data.get_temp(egui::Id::unique("sidebar-hover")))
+                .unwrap();
+            (labels, shown.width())
+        };
+        let rail = egui::pos2(30.0, 400.0);
+        let (_, rail_width) = frame(0.0, rail);
+        assert!(!frame(0.02, rail).0, "no unfolding before the delay");
+        assert!(!frame(0.04, rail).0, "no unfolding before the delay");
+        frame(0.07, rail);
+        let (labels, width) = frame(1.0, rail);
+        assert!(labels, "the rested-on rail unfolds");
+        assert!(width > rail_width * 2.0, "{width} vs rail {rail_width}");
+        let away = egui::pos2(1000.0, 400.0);
+        frame(1.1, away);
+        let (labels, width) = frame(2.0, away);
+        assert!(!labels, "leaving folds it back");
+        assert_eq!(width, rail_width);
     }
 
     /// Draws one frame and reports the left edge of the sidebar's nav label:
