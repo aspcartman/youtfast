@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Sidebar selection strip** sits against the window's left edge, outside the current row's highlight, instead of inside it.
 - **Sidebar has no side margin**: its scrollbar sits at the sidebar's edge instead of inside it, and the rows inset their own highlight.
 - **Video tab close button** appears only while the pointer is on the tab, so titles use the whole row otherwise.
 - **History is a grid of cards** like Home and Subscriptions, still grouped under day headings; each card keeps when it was watched and where it was left, and the remove button appears over a card's corner while the pointer is on it.

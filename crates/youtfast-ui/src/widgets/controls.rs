@@ -217,6 +217,8 @@ pub fn subscribe(
 pub struct Fold {
     pub open: f32,
     pub rail: f32,
+    /// The window's left edge, where the current row's accent strip sits.
+    pub edge: f32,
 }
 
 /// How far a sidebar row's fill sits in from the sidebar's sides; the
@@ -290,14 +292,24 @@ pub fn sidebar_row(
     if lit > 0.0 {
         let fill = mix(palette.surface_hover, palette.surface, on);
         painter.rect_filled(fill_rect, item_radius, fill.gamma_multiply(lit));
+        // The current row's accent: a strip against the window's edge,
+        // outside the row's fill, clipped only to the scrolled viewport.
         if spec.nav_accent_pill && on > 0.01 {
-            let pill = Rect::from_center_size(
-                pos2(fill_rect.left() + 4.0, rect.center().y),
-                vec2(3.0, 18.0 * on),
+            let height = 24.0 * on;
+            let strip = Rect::from_min_max(
+                pos2(fold.edge, rect.center().y - height / 2.0),
+                pos2(fold.edge + 3.0, rect.center().y + height / 2.0),
             );
-            painter.rect_filled(
-                pill,
-                CornerRadius::same(2),
+            let clip =
+                Rect::from_x_y_ranges(fold.edge..=rect.right(), ui.clip_rect().y_range());
+            egui::Painter::new(ui.ctx().clone(), ui.layer_id(), clip).rect_filled(
+                strip,
+                CornerRadius {
+                    nw: 0,
+                    sw: 0,
+                    ne: 2,
+                    se: 2,
+                },
                 palette.accent.gamma_multiply(on),
             );
         }

@@ -175,6 +175,7 @@ mod tests {
     const OPEN: widgets::Fold = widgets::Fold {
         open: 1.0,
         rail: 42.0,
+        edge: 0.0,
     };
 
     #[test]

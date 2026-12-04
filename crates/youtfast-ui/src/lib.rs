@@ -680,6 +680,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             let fold = widgets::Fold {
                 open,
                 rail: ui.available_width() - (drawn - spec.sidebar_rail),
+                edge: ui.ctx().content_rect().left(),
             };
             for (index, (icon, view, label, count)) in sidebar_items(state).into_iter().enumerate()
             {
@@ -1977,6 +1978,44 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(rows_only(&rail), rows_only(&open));
+    }
+
+    #[test]
+    fn the_current_rows_accent_strip_touches_the_window_edge() {
+        let ctx = egui::Context::default();
+        youtfast_appearance::theme::install_fonts(&ctx);
+        let mut state = State {
+            view: View::History,
+            ..Default::default()
+        };
+        let accent = state.palette.accent;
+        let mut strips = Vec::new();
+        for frame in 1..=10 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1512.0, 906.0),
+                    )),
+                    time: Some(f64::from(frame) / 10.0),
+                    ..Default::default()
+                },
+                |ui| show(ui, &mut state, None, None, &mut Vec::new()),
+            );
+            output.textures_delta.clear();
+            strips = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == accent && rect.rect.width() == 3.0 => {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        assert_eq!(strips.len(), 1, "{strips:?}");
+        assert_eq!(strips[0].left(), 0.0);
     }
 
     #[test]
