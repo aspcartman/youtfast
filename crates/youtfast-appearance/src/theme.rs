@@ -201,7 +201,6 @@ impl InterfaceStyle {
         match self {
             Self::Cupertino => StyleSpec {
                 top_bar_height: 50.0,
-                tab_bar_height: 34.0,
                 sidebar_open: 232.0,
                 sidebar_rail: 66.0,
                 sidebar_inset: 0,
@@ -233,7 +232,6 @@ impl InterfaceStyle {
             },
             Self::LiquidGlass => StyleSpec {
                 top_bar_height: 54.0,
-                tab_bar_height: 36.0,
                 sidebar_open: 238.0,
                 sidebar_rail: 68.0,
                 sidebar_inset: 8,
@@ -265,7 +263,6 @@ impl InterfaceStyle {
             },
             Self::Cinema => StyleSpec {
                 top_bar_height: 46.0,
-                tab_bar_height: 32.0,
                 sidebar_open: 220.0,
                 sidebar_rail: 60.0,
                 sidebar_inset: 0,
@@ -297,7 +294,6 @@ impl InterfaceStyle {
             },
             Self::WarmStudio => StyleSpec {
                 top_bar_height: 54.0,
-                tab_bar_height: 36.0,
                 sidebar_open: 244.0,
                 sidebar_rail: 70.0,
                 sidebar_inset: 6,
@@ -329,7 +325,6 @@ impl InterfaceStyle {
             },
             Self::Adwaita => StyleSpec {
                 top_bar_height: 48.0,
-                tab_bar_height: 34.0,
                 sidebar_open: 236.0,
                 sidebar_rail: 66.0,
                 sidebar_inset: 0,
@@ -361,7 +356,6 @@ impl InterfaceStyle {
             },
             Self::Fluent => StyleSpec {
                 top_bar_height: 48.0,
-                tab_bar_height: 34.0,
                 sidebar_open: 232.0,
                 sidebar_rail: 64.0,
                 sidebar_inset: 0,
@@ -393,7 +387,6 @@ impl InterfaceStyle {
             },
             Self::Industrial => StyleSpec {
                 top_bar_height: 48.0,
-                tab_bar_height: 32.0,
                 sidebar_open: 224.0,
                 sidebar_rail: 64.0,
                 sidebar_inset: 0,
@@ -425,7 +418,6 @@ impl InterfaceStyle {
             },
             Self::Technical => StyleSpec {
                 top_bar_height: 44.0,
-                tab_bar_height: 30.0,
                 sidebar_open: 216.0,
                 sidebar_rail: 58.0,
                 sidebar_inset: 0,
@@ -457,7 +449,6 @@ impl InterfaceStyle {
             },
             Self::Tactile => StyleSpec {
                 top_bar_height: 52.0,
-                tab_bar_height: 36.0,
                 sidebar_open: 236.0,
                 sidebar_rail: 68.0,
                 sidebar_inset: 0,
@@ -489,7 +480,6 @@ impl InterfaceStyle {
             },
             Self::MaterialTonal => StyleSpec {
                 top_bar_height: 54.0,
-                tab_bar_height: 36.0,
                 sidebar_open: 244.0,
                 sidebar_rail: 72.0,
                 sidebar_inset: 0,
@@ -521,7 +511,6 @@ impl InterfaceStyle {
             },
             Self::Paper => StyleSpec {
                 top_bar_height: 50.0,
-                tab_bar_height: 34.0,
                 sidebar_open: 232.0,
                 sidebar_rail: 64.0,
                 sidebar_inset: 0,
@@ -553,7 +542,6 @@ impl InterfaceStyle {
             },
             Self::Classic => StyleSpec {
                 top_bar_height: 56.0,
-                tab_bar_height: 40.0,
                 sidebar_open: 240.0,
                 sidebar_rail: 72.0,
                 sidebar_inset: 0,
@@ -635,7 +623,6 @@ impl<'de> serde::Deserialize<'de> for InterfaceStyle {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StyleSpec {
     pub top_bar_height: f32,
-    pub tab_bar_height: f32,
     pub sidebar_open: f32,
     pub sidebar_rail: f32,
     pub sidebar_inset: i8,

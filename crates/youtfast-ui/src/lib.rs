@@ -89,7 +89,6 @@ pub fn show(
     }
     top_bar(ui, state, actions);
     youtube_pause::show(ui, state);
-    video_tabs::show(ui, state, actions);
     if !(state.view == View::Watch && state.settings.theater) {
         sidebar(ui, state, actions);
     }
@@ -625,7 +624,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         .show_separator_line(false)
         .frame(outer_frame)
         .show(ui, |ui| {
-            let mut draw_contents = |ui: &mut egui::Ui| {
+            let mut draw_items = |ui: &mut egui::Ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for (index, (icon, view, label, count)) in
                     sidebar_items(state).into_iter().enumerate()
@@ -642,7 +641,15 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                         actions.push(Action::Navigate(view));
                     }
                 }
+                video_tabs::sidebar_section(ui, state, draw_collapsed, actions);
                 sidebar_channels(ui, state, draw_collapsed, actions);
+            };
+            // One scroll area for the whole sidebar: views, tabs and channels.
+            let mut draw_contents = |ui: &mut egui::Ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("sidebar-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| draw_items(ui));
             };
             if inset > 0 {
                 let card = Frame::new()
@@ -789,29 +796,26 @@ fn sidebar_channels(ui: &mut egui::Ui, state: &State, collapsed: bool, actions: 
         });
         ui.add_space(4.0);
     }
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            results::virtual_rows(
-                ui,
-                if collapsed { 38.0 } else { 36.0 },
-                channels.len(),
-                None,
-                |ui, index| {
-                    let channel = &channels[index];
-                    let selected = open == Some(channel.id.as_str());
-                    let response = if collapsed {
-                        widgets::channel_avatar(ui, &state.palette, channel, selected)
-                            .on_hover_text(&channel.name)
-                    } else {
-                        widgets::channel_item(ui, &state.palette, channel, selected)
-                    };
-                    if response.clicked() {
-                        actions.push(Action::OpenChannel(channel.clone()));
-                    }
-                },
-            );
-        });
+    // Rows outside the sidebar's scroll viewport are skipped.
+    results::virtual_rows(
+        ui,
+        if collapsed { 38.0 } else { 36.0 },
+        channels.len(),
+        None,
+        |ui, index| {
+            let channel = &channels[index];
+            let selected = open == Some(channel.id.as_str());
+            let response = if collapsed {
+                widgets::channel_avatar(ui, &state.palette, channel, selected)
+                    .on_hover_text(&channel.name)
+            } else {
+                widgets::channel_item(ui, &state.palette, channel, selected)
+            };
+            if response.clicked() {
+                actions.push(Action::OpenChannel(channel.clone()));
+            }
+        },
+    );
 }
 
 /// The last notice as a toast at the bottom right: an icon (the alert one
