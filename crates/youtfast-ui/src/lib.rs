@@ -680,6 +680,9 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         };
         // One scroll area for the whole sidebar: views, tabs and channels.
         let mut draw_contents = |ui: &mut egui::Ui| {
+            // The scrollbar floats over the rows instead of taking a gutter
+            // from a column this narrow.
+            ui.spacing_mut().scroll.floating_allocated_width = 0.0;
             let mut scroll = egui::ScrollArea::vertical()
                 .id_salt("sidebar-scroll")
                 .auto_shrink([false, false]);
