@@ -139,6 +139,10 @@ pub fn show(
     cast::show(ui.ctx(), state, actions);
 }
 
+/// macOS has no title bar: the window's buttons float over the top bar's
+/// left end, so the bar's contents start this much further right.
+const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") { 64.0 } else { 0.0 };
+
 /// The top bar: back, forward and refresh, the search field centred (Enter
 /// searches or opens a link, Esc leaves it), and the keyboard shortcuts'
 /// button at the right.
@@ -147,18 +151,40 @@ fn top_bar(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
 
     let palette = state.palette;
     let spec = state.applied_interface_style.spec();
+    let left_margin = 16 + TRAFFIC_LIGHTS as i8;
     let panel_response = egui::Panel::top("top-bar")
         .exact_size(spec.top_bar_height)
         .resizable(false)
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.panel)
-                .inner_margin(Margin::symmetric(16, 0)),
-        )
+        .frame(Frame::new().fill(palette.panel).inner_margin(Margin {
+            left: left_margin,
+            right: 16,
+            top: 0,
+            bottom: 0,
+        }))
         .show(ui, |ui| {
             let bar = ui.max_rect();
-            let wide = bar.width() > 760.0;
+            // Standing in for the missing title bar on macOS: the bar's empty
+            // space moves the window and a double click zooms it. Made first,
+            // so the buttons and the search field on top of it win.
+            if cfg!(target_os = "macos") {
+                let whole = ui.ctx().content_rect();
+                let strip = egui::Rect::from_x_y_ranges(whole.x_range(), bar.y_range());
+                let drag = ui.interact(
+                    strip,
+                    egui::Id::unique("top-bar-window-drag"),
+                    Sense::click_and_drag(),
+                );
+                if drag.drag_started() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag.double_clicked() {
+                    let zoomed = ui.input(|input| input.viewport().maximized.unwrap_or(false));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
+                }
+            }
+            let wide = bar.width() + TRAFFIC_LIGHTS > 760.0;
             ui.scope_builder(
                 UiBuilder::new()
                     .max_rect(bar)
@@ -1521,7 +1547,7 @@ mod tests {
         pointer_click(
             &ctx,
             &mut state,
-            egui::pos2(450.0, 25.0),
+            egui::pos2(450.0 + TRAFFIC_LIGHTS / 2.0, 25.0),
             egui::PointerButton::Primary,
             &mut actions,
         );
@@ -1541,7 +1567,7 @@ mod tests {
             pointer_click_at(
                 &ctx,
                 &mut state,
-                egui::pos2(267.0, 28.0),
+                egui::pos2(267.0 + TRAFFIC_LIGHTS, 28.0),
                 egui::PointerButton::Primary,
                 &mut actions,
                 width,
@@ -1567,7 +1593,7 @@ mod tests {
         pointer_click_at(
             &ctx,
             &mut state,
-            egui::pos2(164.0, 28.0),
+            egui::pos2(164.0 + TRAFFIC_LIGHTS, 28.0),
             egui::PointerButton::Primary,
             &mut actions,
             760.0,
