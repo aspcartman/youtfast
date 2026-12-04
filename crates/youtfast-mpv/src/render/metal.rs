@@ -1,11 +1,14 @@
 //! mpv's picture under wgpu on Metal.
 //!
 //! libmpv only renders with OpenGL (or into CPU memory). Here mpv gets a CGL
-//! context of its own, on the UI thread, and renders into a framebuffer whose
-//! texture is an IOSurface. Metal wraps the same IOSurface as a texture that
-//! egui shows as an image, so a frame reaches the screen without a copy.
-//! Hardware decoding keeps working: mpv hands VideoToolbox frames to its
-//! context the way it does in eframe's.
+//! context of its own, on the UI thread, and renders into a GL framebuffer of
+//! ours. Each new frame is copied on the GPU into the next of a few
+//! IOSurfaces, and GL is waited for; Metal wraps each IOSurface as a texture
+//! egui shows as an image. Metal therefore only ever samples a surface GL has
+//! finished with, while GL writes one Metal is no longer reading: drawing
+//! straight into one shared surface let Metal catch mpv mid-render and flash
+//! a blank frame. Hardware decoding keeps working: mpv hands VideoToolbox
+//! frames to its context the way it does in eframe's.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Arc;
@@ -66,21 +69,30 @@ const RTLD_LAZY: i32 = 0x1;
 const GL_UNSIGNED_INT_8_8_8_8_REV: u32 = 0x8367;
 /// 'BGRA', the IOSurface pixel format Metal reads as `BGRA8Unorm`.
 const PIXEL_FORMAT_BGRA: i32 = 0x4247_5241;
+/// How many surfaces take turns. wgpu keeps up to two frames in flight, so
+/// the one GL writes next is never one Metal may still be reading.
+const RING: usize = 3;
 
-/// mpv's CGL context and the egui texture its picture is shown through.
+/// mpv's CGL context and the surfaces its picture is shown through.
 pub(super) struct Bridge {
     context: CGLContextObj,
     gl: glow::Context,
     get_proc_address: GetProcAddress,
-    texture: Option<egui::TextureId>,
+    ring: Vec<Surface>,
+    /// The surface egui shows.
+    front: usize,
+    /// `Inner::renders` when the front surface was copied.
+    copied: u64,
 }
 
-/// The IOSurface behind a [`Target`], and Metal's view of it.
-pub(super) struct Shared {
+/// An IOSurface, the GL framebuffer drawing into it, and its egui texture.
+struct Surface {
     _surface: CFRetained<IOSurfaceRef>,
-    view: wgpu::TextureView,
-    /// The egui texture shows this view already.
-    registered: bool,
+    framebuffer: glow::NativeFramebuffer,
+    texture: glow::NativeTexture,
+    id: egui::TextureId,
+    width: i32,
+    height: i32,
 }
 
 impl Bridge {
@@ -130,7 +142,9 @@ impl Bridge {
                 context,
                 gl,
                 get_proc_address,
-                texture: None,
+                ring: Vec::new(),
+                front: 0,
+                copied: 0,
             })
         }
     }
@@ -144,17 +158,31 @@ impl Bridge {
             previous
         }
     }
+
+    /// Deletes the surfaces' GL objects and frees their egui textures. mpv's
+    /// context current.
+    unsafe fn drop_ring(&mut self, state: &RenderState) {
+        let mut renderer = state.renderer.write();
+        for surface in self.ring.drain(..) {
+            // SAFETY: the caller has the context current.
+            unsafe {
+                self.gl.delete_framebuffer(surface.framebuffer);
+                self.gl.delete_texture(surface.texture);
+            }
+            renderer.free_texture(&surface.id);
+        }
+    }
 }
 
-/// A `width`×`height` framebuffer whose colour texture is a new IOSurface,
-/// and that IOSurface as a wgpu texture on `state`'s Metal device.
-unsafe fn new_target(
+/// A `width`×`height` IOSurface with a GL framebuffer drawing into it and an
+/// egui texture showing it through `state`'s Metal device.
+unsafe fn new_surface(
     gl: &glow::Context,
     context: CGLContextObj,
     state: &RenderState,
     width: i32,
     height: i32,
-) -> Result<Target, String> {
+) -> Result<Surface, String> {
     let surface = {
         let keys: [&CFString; 4] = unsafe {
             [
@@ -270,28 +298,30 @@ unsafe fn new_target(
             0,
         );
         let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-        let target = Target {
-            framebuffer,
-            texture,
-            width,
-            height,
-            shared: Some(Shared {
-                _surface: surface,
-                view,
-                registered: false,
-            }),
-        };
         if status != glow::FRAMEBUFFER_COMPLETE {
-            target.delete(gl);
+            gl.delete_framebuffer(framebuffer);
+            gl.delete_texture(texture);
             return Err(format!("framebuffer incomplete (0x{status:x})"));
         }
-        Ok(target)
+        let id = state.renderer.write().register_native_texture(
+            &state.device,
+            &view,
+            wgpu::FilterMode::Linear,
+        );
+        Ok(Surface {
+            _surface: surface,
+            framebuffer,
+            texture,
+            id,
+            width,
+            height,
+        })
     }
 }
 
 impl Inner {
-    /// Has mpv render into the IOSurface when a frame is due and shows it in
-    /// `rect` as an egui image.
+    /// Has mpv render when a frame is due, copies a new frame into the next
+    /// surface, and shows the front surface in `rect` as an egui image.
     pub(super) fn paint_metal(&mut self, ui: &egui::Ui, rect: egui::Rect) {
         let Gpu::Metal(state) = self.gpu.clone() else {
             return;
@@ -317,56 +347,96 @@ impl Inner {
         // SAFETY: mpv's context is current from `enter` until it is put back.
         let shown = unsafe {
             let previous = bridge.enter();
-            let context = bridge.context;
             let shown = self.update(
                 &bridge.gl,
                 &bridge.get_proc_address,
                 NativeDisplay::None,
                 width,
                 height,
-                |gl, width, height| new_target(gl, context, &state, width, height),
+                |gl, width, height| Target::new(gl, width, height),
             );
-            // Metal reads the IOSurface once GL's commands are submitted.
-            bridge.gl.flush();
+            let shown = shown.is_some() && self.copy_to_ring(&mut bridge, &state, width, height);
             CGLSetCurrentContext(previous);
-            shown.is_some()
+            shown
         };
-        if shown && let Some(shared) = self.target.as_mut().and_then(|t| t.shared.as_mut()) {
-            if !shared.registered {
-                let mut renderer = state.renderer.write();
-                match bridge.texture {
-                    Some(id) => renderer.update_egui_texture_from_wgpu_texture(
-                        &state.device,
-                        &shared.view,
-                        wgpu::FilterMode::Linear,
-                        id,
-                    ),
-                    None => {
-                        bridge.texture = Some(renderer.register_native_texture(
-                            &state.device,
-                            &shared.view,
-                            wgpu::FilterMode::Linear,
-                        ));
-                    }
-                }
-                shared.registered = true;
-            }
-            if let Some(id) = bridge.texture {
-                // mpv renders flipped for GL's bottom-up rows (the blit path
-                // wants that); Metal reads the IOSurface top-down, so the
-                // picture is drawn with its V coordinate reversed.
-                let uv = egui::Rect {
-                    min: egui::pos2(0.0, 1.0),
-                    max: egui::pos2(1.0, 0.0),
-                };
-                ui.painter().image(id, rect, uv, egui::Color32::WHITE);
-            }
+        if shown {
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            let id = bridge.ring[bridge.front].id;
+            ui.painter().image(id, rect, uv, egui::Color32::WHITE);
         }
         self.bridge = Some(bridge);
     }
 
-    /// [`Inner::release`] in mpv's own context; the egui texture goes with
-    /// the framebuffer.
+    /// Copies a frame mpv rendered since the last copy into the next surface
+    /// and makes it the front; resizes the ring with the target. Returns
+    /// whether the front surface holds the current picture. mpv's context
+    /// current.
+    unsafe fn copy_to_ring(
+        &mut self,
+        bridge: &mut Bridge,
+        state: &RenderState,
+        width: i32,
+        height: i32,
+    ) -> bool {
+        let Some(target) = self.target.as_ref() else {
+            return false;
+        };
+        // SAFETY: the caller has mpv's context current.
+        unsafe {
+            if bridge
+                .ring
+                .first()
+                .is_some_and(|surface| surface.width != width || surface.height != height)
+            {
+                bridge.drop_ring(state);
+            }
+            if bridge.ring.is_empty() {
+                for _ in 0..RING {
+                    match new_surface(&bridge.gl, bridge.context, state, width, height) {
+                        Ok(surface) => bridge.ring.push(surface),
+                        Err(error) => {
+                            log::error!("could not share the video with Metal: {error}");
+                            bridge.drop_ring(state);
+                            return false;
+                        }
+                    }
+                }
+                // A new ring holds nothing: copy whatever the target has.
+                bridge.copied = self.renders.wrapping_sub(1);
+            }
+            if bridge.copied != self.renders {
+                let next = (bridge.front + 1) % RING;
+                let gl = &bridge.gl;
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.framebuffer));
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(bridge.ring[next].framebuffer));
+                gl.disable(glow::SCISSOR_TEST);
+                // mpv renders bottom-up for the GL blit path; Metal reads the
+                // surface top-down, so the copy turns it over.
+                gl.blit_framebuffer(
+                    0,
+                    0,
+                    width,
+                    height,
+                    0,
+                    height,
+                    width,
+                    0,
+                    glow::COLOR_BUFFER_BIT,
+                    glow::NEAREST,
+                );
+                gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+                // Metal may sample the surface from the next egui frame on:
+                // GL has to be done with it by then.
+                gl.finish();
+                bridge.front = next;
+                bridge.copied = self.renders;
+            }
+        }
+        true
+    }
+
+    /// [`Inner::release`] in mpv's own context; the surfaces go with the
+    /// framebuffer.
     pub(super) fn release_metal(&mut self) {
         let Some(mut bridge) = self.bridge.take() else {
             self.pending_renderer_release = false;
@@ -376,17 +446,17 @@ impl Inner {
         unsafe {
             let previous = bridge.enter();
             self.release(&bridge.gl);
+            if self.target.is_none()
+                && let Gpu::Metal(state) = &self.gpu
+            {
+                bridge.drop_ring(state);
+            }
             CGLSetCurrentContext(previous);
-        }
-        if self.target.is_none()
-            && let (Gpu::Metal(state), Some(id)) = (&self.gpu, bridge.texture.take())
-        {
-            state.renderer.write().free_texture(&id);
         }
         self.bridge = Some(bridge);
     }
 
-    /// Frees the renderer, the framebuffer and mpv's context.
+    /// Frees the renderer, the framebuffer, the surfaces and mpv's context.
     pub(super) fn destroy_metal(&mut self) {
         let Some(mut bridge) = self.bridge.take() else {
             return;
@@ -401,11 +471,11 @@ impl Inner {
             if let Some(target) = self.target.take() {
                 target.delete(&bridge.gl);
             }
+            if let Gpu::Metal(state) = &self.gpu {
+                bridge.drop_ring(state);
+            }
             CGLSetCurrentContext(previous);
             CGLDestroyContext(bridge.context);
-        }
-        if let (Gpu::Metal(state), Some(id)) = (&self.gpu, bridge.texture.take()) {
-            state.renderer.write().free_texture(&id);
         }
     }
 }

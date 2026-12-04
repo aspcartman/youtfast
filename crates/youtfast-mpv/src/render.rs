@@ -167,6 +167,9 @@ struct Inner {
     /// The libmpv build did not answer `NEXT_FRAME_INFO`; fall back to its
     /// update flag instead (logged once).
     frame_info_missing: bool,
+    /// How many times mpv rendered into the target, so a copy of it can tell
+    /// whether it is behind.
+    renders: u64,
     /// Creating the renderer failed once; the error is logged and the
     /// surface stays black rather than retrying every frame.
     failed: bool,
@@ -194,6 +197,7 @@ impl VideoSurface {
                 target: None,
                 frame: Frame::default(),
                 frame_info_missing: false,
+                renders: 0,
                 failed: false,
                 pending_renderer_release: false,
             })),
@@ -435,9 +439,11 @@ impl Inner {
                     log::warn!("mpv did not report the next frame; using its update flag instead");
                 }
                 match render.render(target) {
-                    Ok(()) => self
-                        .frame
-                        .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags))),
+                    Ok(()) => {
+                        self.renders += 1;
+                        self.frame
+                            .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags)));
+                    }
                     Err(error) => {
                         log::warn!("mpv could not draw a frame: {error}");
                         if resized {
@@ -571,9 +577,6 @@ struct Target {
     texture: glow::NativeTexture,
     width: i32,
     height: i32,
-    /// The IOSurface the texture draws into and Metal's view of it.
-    #[cfg(target_os = "macos")]
-    shared: Option<metal::Shared>,
 }
 
 impl Target {
@@ -628,8 +631,6 @@ impl Target {
                 texture,
                 width,
                 height,
-                #[cfg(target_os = "macos")]
-                shared: None,
             };
             if status != glow::FRAMEBUFFER_COMPLETE {
                 target.delete(gl);
