@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Drag to reorder video tabs**: drag a tab in the sidebar's Tabs section to another place; a line marks where it will land, and the new order is remembered with the tabs.
 - **Sidebar scrollbar** floats over the rows instead of reserving a gutter, giving tab titles and channel names that width back.
 - **Collapsed sidebar unfolds on hover**: resting the pointer on the icon rail for 50 ms slides the full sidebar out over the page, without moving the page or a playing video; it folds back when the pointer leaves.
 - **Video tabs are remembered**: the tabs open when YouTFast quits come back on the next launch as background tabs; none plays until chosen, and it resumes where history left it. They stay on this device: device sync and backups leave them out.

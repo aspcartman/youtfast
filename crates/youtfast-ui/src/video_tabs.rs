@@ -5,7 +5,8 @@ use super::*;
 
 /// The sidebar's Tabs section, between the views and the channels: a
 /// heading with the new-tab button, then one row per open video. Collapsed,
-/// the rail shows a play icon per tab (named on hover) and the plus.
+/// the rail shows a play icon per tab (named on hover) and the plus. Open,
+/// a row dragged to another place in the list moves its tab there.
 pub(super) fn sidebar_section(
     ui: &mut egui::Ui,
     state: &State,
@@ -32,7 +33,11 @@ pub(super) fn sidebar_section(
         });
         ui.add_space(4.0);
     }
-    for video in state.video_tabs.videos() {
+    // The open rows' rects, and the row being dragged: its index, id and
+    // whether it was just let go.
+    let mut rows: Vec<Rect> = Vec::new();
+    let mut drag: Option<(usize, String, bool)> = None;
+    for (index, video) in state.video_tabs.videos().enumerate() {
         ui.push_id(&video.id, |ui| {
             let selected =
                 state.view == View::Watch && state.video_tabs.active() == Some(video.id.as_str());
@@ -52,9 +57,37 @@ pub(super) fn sidebar_section(
                     actions.push(Action::SelectVideoTab(video.id.clone()));
                 }
             } else {
-                video_tab(ui, state, video, selected, actions);
+                let response = video_tab(ui, state, video, selected, actions);
+                if response.dragged() || response.drag_stopped() {
+                    drag = Some((index, video.id.clone(), response.drag_stopped()));
+                }
+                rows.push(response.rect);
             }
         });
+    }
+    // The drop point is the gap between rows nearest the pointer: a line
+    // marks it while dragging, and letting go there moves the tab.
+    if let Some((from, id, released)) = drag
+        && let Some(pointer) = ui.ctx().pointer_interact_pos()
+    {
+        let gap = rows.iter().filter(|row| row.center().y < pointer.y).count();
+        if released {
+            let to = if gap > from { gap - 1 } else { gap };
+            if to != from {
+                actions.push(Action::MoveVideoTab(id, to));
+            }
+        } else {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            if gap != from && gap != from + 1 {
+                let y = if gap == 0 {
+                    rows[0].top() - 1.0
+                } else {
+                    rows[gap - 1].bottom() + 1.0
+                };
+                ui.painter()
+                    .hline(rows[0].x_range(), y, Stroke::new(2.0, palette.accent));
+            }
+        }
     }
     if collapsed {
         let label = tr(locale, "New tab");
@@ -70,7 +103,7 @@ fn video_tab(
     video: &youtfast_core::model::Video,
     selected: bool,
     actions: &mut Vec<Action>,
-) {
+) -> egui::Response {
     let palette = &state.palette;
     let locale = state.settings.language;
     let id = video.id.as_str();
@@ -92,7 +125,7 @@ fn video_tab(
     let spec = state.applied_interface_style.spec();
     // A full-width sidebar row, as tall as a channel row.
     let tab_size = vec2(ui.available_width(), 36.0);
-    let (rect, response) = ui.allocate_exact_size(tab_size, Sense::click());
+    let (rect, response) = ui.allocate_exact_size(tab_size, Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, selected, title)
     });
@@ -209,7 +242,7 @@ fn video_tab(
     } else if response.clicked() && !close_response.hovered() {
         actions.push(Action::SelectVideoTab(id.to_owned()));
     }
-    response.on_hover_text(hover);
+    response.on_hover_text(hover)
 }
 
 fn new_tab_button(
@@ -268,6 +301,76 @@ mod tests {
             );
         }
         assert_eq!(actions, vec![Action::NewVideoTab]);
+    }
+
+    #[test]
+    fn dragging_a_tab_below_another_moves_it_there() {
+        use youtfast_core::model::Video;
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        youtfast_appearance::theme::install_fonts(&ctx);
+        let mut state = State::default();
+        for (id, title) in [
+            ("first000000", "First video"),
+            ("second00000", "Second video"),
+            ("third000000", "Third video"),
+        ] {
+            state.video_tabs.add(Video {
+                title: title.into(),
+                ..Video::from_id(id.into())
+            });
+        }
+        let mut time = 0.0;
+        let mut run = |events: Vec<egui::Event>| {
+            time += 0.05;
+            let mut actions = Vec::new();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| sidebar_section(ui, &state, false, &mut actions),
+            );
+            output.textures_delta.clear();
+            (output.platform_output.accesskit_update, actions)
+        };
+        let (tree, _) = run(Vec::new());
+        let tree = tree.expect("accessibility tree");
+        let center = |label: &str| {
+            let bounds = tree
+                .nodes
+                .iter()
+                .find(|(_, node)| node.label() == Some(label))
+                .and_then(|(_, node)| node.bounds())
+                .expect("tab row exposed");
+            egui::pos2(bounds.x0 as f32 + 40.0, ((bounds.y0 + bounds.y1) / 2.0) as f32)
+        };
+        let (first, third) = (center("First video"), center("Third video"));
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let below_third = third + egui::vec2(0.0, 10.0);
+        let mut actions = Vec::new();
+        for events in [
+            vec![egui::Event::PointerMoved(first), button(first, true)],
+            vec![egui::Event::PointerMoved(first + egui::vec2(0.0, 20.0))],
+            vec![egui::Event::PointerMoved(below_third)],
+            vec![button(below_third, false)],
+        ] {
+            actions.extend(run(events).1);
+        }
+        assert_eq!(
+            actions,
+            vec![Action::MoveVideoTab("first000000".into(), 2)]
+        );
     }
 
     #[test]

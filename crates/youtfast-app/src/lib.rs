@@ -1902,6 +1902,7 @@ impl App {
                 self.state.video_tabs.request_new_tab();
             }
             Action::CloseVideoTab(id) => self.close_video_tab(ctx, &id),
+            Action::MoveVideoTab(id, index) => self.state.video_tabs.move_to(&id, index),
             Action::LoadExtras => self.load_extras(),
             Action::ToggleTranscript => {
                 self.state.transcript_open = !self.state.transcript_open;
