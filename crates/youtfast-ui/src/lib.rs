@@ -749,8 +749,11 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     // Where the pointer keeps the sidebar unfolded next frame.
     let shown = if overlay {
         let size = egui::vec2(drawn + f32::from(inset), panel.height());
+        // No fade-in: the overlay takes over from the panel's rows in the same
+        // frame, and fading it in would blink them out for a moment.
         let area = egui::Area::new(hover_id.with("area"))
             .order(egui::Order::Middle)
+            .fade_in(false)
             .fixed_pos(panel.min)
             .show(&ctx, |ui| {
                 outer_frame
