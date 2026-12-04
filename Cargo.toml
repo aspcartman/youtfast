@@ -46,16 +46,23 @@ serde_json = "1"
 log = "0.4"
 # Rotated local logs; all messages pass the application privacy redactor.
 env_logger = "0.11"
-# The whole UI, as in Spotifast and ZapFast. glow, not wgpu: the video is
-# drawn by libmpv's OpenGL renderer into a texture egui_glow blits on screen.
+# The whole UI, on stock egui 0.38: glow, where egui_glow blits libmpv's
+# OpenGL framebuffer; youtfast-mpv adds wgpu on macOS, where libmpv's OpenGL
+# picture reaches Metal through an IOSurface.
 # `links` lets the native integration open browser URLs emitted by the UI.
-eframe = { version = "0.36", default-features = false, features = ["accesskit", "glow", "default_fonts", "links", "wayland", "x11", "persistence"] }
-egui = "0.36"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "glow", "default_fonts", "links", "wayland", "x11", "persistence"] }
+egui = "0.38"
 # `http` fetches thumbnails from i.ytimg.com through egui's image loaders;
 # `file` answers the ones the disk cache already kept (crates/youtfast-youtube/src/thumbs.rs).
 # `svg` draws the icons.
-egui_extras = { version = "0.36", features = ["file", "http", "image", "svg"] }
+egui_extras = { version = "0.38", features = ["file", "http", "image", "svg"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+# macOS: mpv renders into an IOSurface that Metal shows as wgpu texture
+# (crates/youtfast-mpv/src/render/metal.rs). The versions wgpu-hal already
+# uses, so they add no build and their types are wgpu's own.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLResource", "MTLPixelFormat", "MTLTypes", "objc2-io-surface"] }
 # The wl_display or X11 Display handed to libmpv, so hardware decoding can
 # share frames with the GL context instead of copying them back.
 raw-window-handle = "0.6"
@@ -69,31 +76,31 @@ if-addrs = "0.15"
 socket2 = "0.6"
 quick-xml = "0.41"
 # The icons! table and the Lucide icons shared with the sibling apps.
-fastframe-icons = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-icons = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # Inter at its four weights (or the platform's interface face), with the
 # installed faces behind it for the scripts Inter lacks, as in the siblings.
-fastframe-fonts = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-fonts = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # Colour emoji in comments, titles and every other text, in the platform's
 # own style (Apple Color Emoji, Segoe UI Emoji, the desktop's emoji font on
 # Linux), painted over the bundled monochrome Noto Emoji, as in the siblings.
-fastframe-emoji = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-emoji = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # Reads the bundled faces' character maps and metrics in tests. The parser
-# epaint 0.36 already uses, at its version.
-skrifa = "0.44"
+# epaint 0.38 already uses, at its version.
+skrifa = "0.49"
 # How the desktop renders text (hinting, coverage), applied to egui's.
-fastframe-text = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-text = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # Bundled translations, compiled from gettext catalogs; no runtime files.
-fastframe-i18n = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-i18n = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # Palette files, the shared palettes, and following the Omarchy desktop's
 # theme live.
-fastframe-theme = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-theme = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # One running copy per user; a second launch hands its request over.
-fastframe-instance = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-instance = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # The desktop's media controls: MPRIS on Linux, media keys and panels.
-fastframe-now-playing = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-now-playing = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # The wheel step, the Linux touchpad scale and glide, and the axis a scroll
 # gesture holds.
-fastframe-scroll = { git = "https://github.com/crmne/fastframe", tag = "v0.15.5" }
+fastframe-scroll = { git = "https://github.com/aspcartman/fastframe", rev = "fdea019771fb0bd3440455c7b7e3e172cf68e089" }
 # Where the library and caches live (XDG on Linux).
 directories = "6"
 # Google Takeout's RFC 3339 times.
@@ -167,18 +174,3 @@ incremental = false
 opt-level = 0
 
 [patch.crates-io]
-# crmne/egui apps-0.36.2 and crmne/winit apps-0.30, the same revisions Spotifast
-# and ZapFast pin: Wayland frame pacing by the compositor's frame callbacks
-# (a window Hyprland hides never blocks in a vsync swap), plus the clipboard
-# and accessibility fixes listed in those projects' Cargo.toml. Move all of
-# them together with the sibling apps.
-ecolor = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-eframe = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui-winit = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui_extras = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-egui_glow = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-emath = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-epaint = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-epaint_default_fonts = { git = "https://github.com/crmne/egui", rev = "1cc61c8a83625855b08cb8fed912900cf3b01b70" }
-winit = { git = "https://github.com/crmne/winit", rev = "59ebfb727b8c83fcd28f8ca59c3733e32b4b4e9b" }

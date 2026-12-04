@@ -241,7 +241,7 @@ fn prepare(stream: &mut Stream) -> Result<Clip, &'static str> {
                 preview_error: None,
             });
         };
-        bytes += frame.image.pixels.len() * 4;
+        bytes += frame.image.pixels().len() * 4;
         frames.push_back(frame);
         if bytes >= CACHE_BYTES
             || frames.len() >= MAX_PREPARE_FRAMES
@@ -359,10 +359,10 @@ struct Manager {
 }
 
 fn manager(ctx: &Context) -> Arc<Mutex<Manager>> {
-    ctx.data_mut(|data| data.get_temp::<Arc<Mutex<Manager>>>(Id::new(ID)).unwrap())
+    ctx.data_mut(|data| data.get_temp::<Arc<Mutex<Manager>>>(Id::unique(ID)).unwrap())
 }
 pub fn install(ctx: &Context) {
-    if ctx.data(|data| data.get_temp::<Arc<Mutex<Manager>>>(Id::new(ID)).is_some()) {
+    if ctx.data(|data| data.get_temp::<Arc<Mutex<Manager>>>(Id::unique(ID)).is_some()) {
         return;
     }
     let (tx, rx) = mpsc::channel();
@@ -376,7 +376,7 @@ pub fn install(ctx: &Context) {
     }
     ctx.data_mut(|data| {
         data.insert_temp(
-            Id::new(ID),
+            Id::unique(ID),
             Arc::new(Mutex::new(Manager {
                 tx,
                 budget,
@@ -554,7 +554,7 @@ pub fn show(ui: &mut Ui, uri: &str, bytes: Arc<[u8]>, rect: Rect, locale: Locale
         if let Some(texture) = &mut e.texture {
             texture.set(frame.image.clone(), egui::TextureOptions::LINEAR);
         } else {
-            match budget.reserve(frame.image.pixels.len() * 4) {
+            match budget.reserve(frame.image.pixels().len() * 4) {
                 Ok(lease) => {
                     e.texture = Some(ui.ctx().load_texture(
                         ID,
@@ -579,7 +579,7 @@ pub fn show(ui: &mut Ui, uri: &str, bytes: Arc<[u8]>, rect: Rect, locale: Locale
     let mut restart = false;
     let mut repair = false;
     if let Some(texture) = &e.texture {
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let area = Rect::from_min_max(rect.min, rect.max - egui::vec2(0.0, 24.0));
         let scale = (area.width() / size.x).min(area.height() / size.y);
         let target = Rect::from_center_size(area.center(), size * scale);
@@ -728,8 +728,8 @@ pub(crate) mod tests {
             let clip = prepare(&mut stream).unwrap();
             assert!(!clip.streaming);
             assert_eq!(clip.frames.len(), 2);
-            assert_eq!(clip.frames[0].image.pixels[0], egui::Color32::RED);
-            assert_eq!(clip.frames[1].image.pixels[0], egui::Color32::BLUE);
+            assert_eq!(clip.frames[0].image.pixels()[0], egui::Color32::RED);
+            assert_eq!(clip.frames[1].image.pixels()[0], egui::Color32::BLUE);
             assert_eq!(clip.frames[0].delay, Duration::from_millis(100));
             assert_eq!(clip.frames[1].delay, Duration::from_millis(200));
             drop((stream, clip));
@@ -844,7 +844,7 @@ pub(crate) mod tests {
                 .as_ref()
                 .unwrap()
                 .image
-                .pixels[0],
+                .pixels()[0],
             egui::Color32::RED
         );
         draw(&ctx, bytes.clone(), 0.15, Vec::new());
@@ -854,7 +854,7 @@ pub(crate) mod tests {
                 .as_ref()
                 .unwrap()
                 .image
-                .pixels[0],
+                .pixels()[0],
             egui::Color32::BLUE
         );
         assert_eq!(
@@ -887,7 +887,7 @@ pub(crate) mod tests {
                 .as_ref()
                 .unwrap()
                 .image
-                .pixels[0],
+                .pixels()[0],
             egui::Color32::BLUE
         );
         for _ in 0..3 {

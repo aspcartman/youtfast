@@ -237,7 +237,7 @@ pub fn show(
                 ui.add_space(24.0);
             }
         });
-        state.watch_scroll_offset = scroll_output.state.offset.y;
+        state.watch_scroll_offset = scroll_output.state.clamped_offset().y;
         if scrolled_past_video
             && state.settings.scroll_miniplayer
             && !state.mini_closed
@@ -262,7 +262,7 @@ fn shorts(
     let Some(watching) = state.watching.clone() else {
         return;
     };
-    let panel_id = ui.id().with("short-details");
+    let panel_id = ui.scope_id().with("short-details");
     let mut details_open = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(panel_id))
@@ -439,7 +439,7 @@ fn shorts(
     if ui.rect_contains_pointer(video) && !state.scrolling.gliding() {
         let delta = ui.input(|input| input.smooth_scroll_delta.y);
         let now = ui.input(|input| input.time);
-        let wheel_id = ui.id().with("short-wheel-at");
+        let wheel_id = ui.scope_id().with("short-wheel-at");
         let previous = ui
             .ctx()
             .data(|data| data.get_temp::<f64>(wheel_id))
@@ -472,7 +472,7 @@ fn shorts(
                 });
         } else {
             egui::Window::new(tr(locale, "Description and comments"))
-                .id(ui.id().with("short-details-window"))
+                .id(ui.scope_id().with("short-details-window"))
                 .open(&mut details_open)
                 .default_width(360.0)
                 .resizable(true)
@@ -828,10 +828,10 @@ fn rating_pill(
         egui::CursorIcon::Default
     };
     let like = ui
-        .interact(like_rect, ui.id().with("like"), sense)
+        .interact(like_rect, ui.scope_id().with("like"), sense)
         .on_hover_cursor(cursor);
     let dislike = ui
-        .interact(dislike_rect, ui.id().with("dislike"), sense)
+        .interact(dislike_rect, ui.scope_id().with("dislike"), sense)
         .on_hover_cursor(cursor);
     let radius = (height / 2.0) as u8;
     let painter = ui.painter();
@@ -1006,7 +1006,7 @@ fn save_menu(ui: &mut Ui, state: &State, watching: &Video, actions: &mut Vec<Act
         (Icon::Bookmark, tr(locale, "Save"))
     };
     let response = widgets::icon_text_button(ui, palette, Some(icon), &label, style);
-    let draft_id = ui.id().with(("save-new-playlist", watching.id.as_str()));
+    let draft_id = ui.scope_id().with(("save-new-playlist", watching.id.as_str()));
     egui::Popup::menu(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
@@ -1190,7 +1190,7 @@ fn description(ui: &mut Ui, state: &State, watching: &Video, actions: &mut Vec<A
             return;
         };
         let collapsed =
-            !open && widgets::spans_truncated(ui, ui.id().with("description"), spans, 3);
+            !open && widgets::spans_truncated(ui, ui.scope_id().with("description"), spans, 3);
         let max_rows = if collapsed { Some(3) } else { None };
         if let Some(action) = widgets::rich_text(ui, &state.palette, spans, max_rows, locale) {
             actions.push(action);
@@ -1345,7 +1345,7 @@ fn comment_row(
     let width = ui.available_width();
     // One entry per comment, replaced when the width changes. Its signature
     // covers what else decides the height without hashing the whole text.
-    let key = egui::Id::new(("comment-layout", comment.id.as_str()));
+    let key = egui::Id::unique(("comment-layout", comment.id.as_str()));
     let signature = comment_signature(
         comment,
         state.settings.language.native_name(),
@@ -1397,7 +1397,7 @@ fn comment_row(
             let collapsed = !open
                 && widgets::spans_truncated(
                     ui,
-                    ui.id().with(("comment", &comment.id)),
+                    ui.scope_id().with(("comment", &comment.id)),
                     &comment.text,
                     COMMENT_ROWS,
                 );
@@ -1592,7 +1592,7 @@ fn comment_footer(ui: &mut Ui, state: &State, comment: &CommentRow, actions: &mu
             if ui
                 .interact(
                     toggle.rect,
-                    ui.id().with(("replies", &comment.id)),
+                    ui.scope_id().with(("replies", &comment.id)),
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1843,6 +1843,7 @@ mod tests {
                 events.push(egui::Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
                     phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                     delta: vec2(0.0, -1000.0),
                     modifiers: egui::Modifiers::NONE,
                 });
@@ -2026,6 +2027,7 @@ mod tests {
                             egui::Event::MouseWheel {
                                 unit: egui::MouseWheelUnit::Point,
                                 phase: egui::TouchPhase::Move,
+                                source: egui::MouseWheelSource::Unknown,
                                 delta: vec2(0.0, wheel),
                                 modifiers: egui::Modifiers::NONE,
                             },

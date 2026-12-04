@@ -32,7 +32,7 @@ fn overlay_icon_button(
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(hint);
     response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), hint));
     let hover = hover_fade(ui, &response);
     let press = press_fade(ui, &response);
     let radius = CornerRadius::same(RADIUS);
@@ -419,7 +419,7 @@ pub fn video_interactions(
     }
     let label = video_accessible_label(state, video, locale);
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &label)
     });
     // `put` advances its Ui's layout cursor. These controls overlay a card
     // already allocated by the parent, so keep their layout and automatic
@@ -465,7 +465,7 @@ pub fn video_interactions(
         .on_hover_text(tr(locale, "More actions").as_ref());
     menu.widget_info(|| {
         egui::WidgetInfo::labeled(
-            egui::WidgetType::Button,
+            egui::Role::Button,
             ui.is_enabled(),
             tr(locale, "More actions").as_ref(),
         )

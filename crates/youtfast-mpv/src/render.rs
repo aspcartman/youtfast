@@ -1,11 +1,16 @@
 //! Drawing mpv's picture inside the egui window.
 //!
 //! mpv renders with OpenGL into a framebuffer of ours, sized to the video's
-//! rectangle in physical pixels, and an egui_glow paint callback blits that
-//! framebuffer onto the window. Everything here runs on the GL thread inside
-//! the callback, with eframe's context current: the render context is made
-//! on the first draw and freed in [`VideoSurface::destroy`], from
-//! `App::on_exit`, where the context is current too.
+//! rectangle in physical pixels. With eframe's OpenGL painter ([`Gpu::Gl`])
+//! an egui_glow paint callback blits that framebuffer onto the window; the
+//! work runs on the GL thread inside the callback, with eframe's context
+//! current: the render context is made on the first draw and freed in
+//! [`VideoSurface::destroy`], from `App::on_exit`, where the context is
+//! current too.
+//!
+//! On macOS eframe draws with wgpu on Metal ([`Gpu::Metal`]): mpv gets an
+//! OpenGL context of its own, its framebuffer lives in an IOSurface, and
+//! Metal shows that same memory as an egui texture, with no copy (`metal.rs`).
 //!
 //! The framebuffer keeps its last picture between egui frames: a frame egui
 //! draws for another reason (a hover, a tooltip) only blits it again; mpv
@@ -22,8 +27,26 @@ use eframe::glow::{self, HasContext};
 
 use super::{Error, Handle, ffi};
 
+#[cfg(target_os = "macos")]
+mod metal;
+
 /// eframe's lookup of OpenGL functions, which mpv's renderer needs.
 pub type GetProcAddress = Arc<dyn Fn(&CStr) -> *const c_void + Send + Sync>;
+
+/// What eframe draws the window with, which decides how the picture gets on
+/// screen.
+#[derive(Clone)]
+pub enum Gpu {
+    /// eframe's own OpenGL context: mpv draws in it and the picture is blitted.
+    Gl {
+        get_proc_address: GetProcAddress,
+        display: NativeDisplay,
+    },
+    /// wgpu on Metal: mpv draws in an OpenGL context of its own into an
+    /// IOSurface that egui shows as a texture.
+    #[cfg(target_os = "macos")]
+    Metal(eframe::egui_wgpu::RenderState),
+}
 
 /// The windowing system's display, which lets mpv hand hardware-decoded
 /// frames to OpenGL without copying them back through the CPU.
@@ -132,8 +155,11 @@ impl RepaintTarget {
 
 struct Inner {
     mpv: Arc<Handle>,
-    get_proc_address: GetProcAddress,
-    display: NativeDisplay,
+    gpu: Gpu,
+    /// mpv's own OpenGL context and the egui texture it shows through, made
+    /// on the first draw ([`Gpu::Metal`] only).
+    #[cfg(target_os = "macos")]
+    bridge: Option<metal::Bridge>,
     repaint: Arc<RepaintTarget>,
     render: Option<RenderContext>,
     target: Option<Target>,
@@ -141,6 +167,9 @@ struct Inner {
     /// The libmpv build did not answer `NEXT_FRAME_INFO`; fall back to its
     /// update flag instead (logged once).
     frame_info_missing: bool,
+    /// How many times mpv rendered into the target, so a copy of it can tell
+    /// whether it is behind.
+    renders: u64,
     /// Creating the renderer failed once; the error is logged and the
     /// surface stays black rather than retrying every frame.
     failed: bool,
@@ -156,22 +185,19 @@ struct Inner {
 unsafe impl Send for Inner {}
 
 impl VideoSurface {
-    pub fn new(
-        mpv: Arc<Handle>,
-        get_proc_address: GetProcAddress,
-        display: NativeDisplay,
-        repaint: egui::Context,
-    ) -> Self {
+    pub fn new(mpv: Arc<Handle>, gpu: Gpu, repaint: egui::Context) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 mpv,
-                get_proc_address,
-                display,
+                gpu,
+                #[cfg(target_os = "macos")]
+                bridge: None,
                 repaint: Arc::new(RepaintTarget::new(repaint)),
                 render: None,
                 target: None,
                 frame: Frame::default(),
                 frame_info_missing: false,
+                renders: 0,
                 failed: false,
                 pending_renderer_release: false,
             })),
@@ -197,6 +223,16 @@ impl VideoSurface {
         {
             let repaint = Arc::clone(&inner.lock().unwrap_or_else(PoisonError::into_inner).repaint);
             repaint.set_viewport(Some(ui.ctx().viewport_id()));
+        }
+        // Metal: mpv draws now, on this thread in its own context, and egui
+        // shows the IOSurface as an image.
+        #[cfg(target_os = "macos")]
+        {
+            let mut locked = inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(locked.gpu, Gpu::Metal(_)) {
+                locked.paint_metal(ui, rect);
+                return;
+            }
         }
         let callback = egui_glow::CallbackFn::new(move |info, painter| {
             let mut inner = inner.lock().unwrap_or_else(PoisonError::into_inner);
@@ -242,33 +278,21 @@ impl VideoSurface {
         if !needs_cleanup {
             return;
         }
+        // Metal: mpv's context is ours, so the cleanup runs right here.
+        #[cfg(target_os = "macos")]
+        {
+            let mut locked = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if matches!(locked.gpu, Gpu::Metal(_)) {
+                locked.release_metal();
+                return;
+            }
+        }
         let inner = Arc::clone(&self.inner);
         let callback = egui_glow::CallbackFn::new(move |_info, painter| {
             let mut inner = inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if inner.frame.allowed() {
-                inner.pending_renderer_release = false;
-                return;
-            }
-            let release_renderer = std::mem::take(&mut inner.pending_renderer_release);
-            let gl = painter.gl();
             // SAFETY: called from the egui_glow paint callback with the GL
             // context current.
-            unsafe {
-                if let Some(old) = inner.target.take() {
-                    old.delete(gl);
-                }
-                inner.frame.discard_target();
-                if release_renderer && let Some(render) = inner.render.as_ref() {
-                    let previous_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
-                    let previous_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-                    let _ = ffi::mpv_render_context_update(render.ptr);
-                    if let Err(error) = render.skip_render() {
-                        log::debug!("mpv idle render pass: {error}");
-                    }
-                    restore(gl, previous_draw, previous_read);
-                }
-            }
-            crate::memory::trim_heap();
+            unsafe { inner.release(painter.gl()) };
         });
         // egui_glow skips PaintCallbacks whose rect is not positive, so use a
         // 1x1 rect at the viewport origin; the callback draws no pixels.
@@ -295,10 +319,19 @@ impl VideoSurface {
         !inner.frame.visible() && !inner.failed
     }
 
-    /// Frees the renderer and the framebuffer. Call with the GL context
-    /// current, before the [`super::Mpv`] it draws is dropped.
-    pub fn destroy(&self, gl: &glow::Context) {
+    /// Frees the renderer and the framebuffer, before the [`super::Mpv`] it
+    /// draws is dropped. With [`Gpu::Gl`] call it with eframe's context
+    /// current and pass that context; [`Gpu::Metal`] uses its own.
+    pub fn destroy(&self, gl: Option<&glow::Context>) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        #[cfg(target_os = "macos")]
+        if matches!(inner.gpu, Gpu::Metal(_)) {
+            inner.destroy_metal();
+            return;
+        }
+        let Some(gl) = gl else {
+            return;
+        };
         if let Some(render) = inner.render.take() {
             // SAFETY: the caller has the context current.
             unsafe { render.free() };
@@ -311,29 +344,132 @@ impl VideoSurface {
 }
 
 impl Inner {
-    fn draw(&mut self, info: &egui::PaintCallbackInfo, gl: &glow::Context) {
-        self.pending_renderer_release = false;
-        if self.failed {
+    /// No video is playing: deletes the framebuffer and, once mpv confirmed
+    /// idle, runs the no-draw pass that frees its textures. Call with the
+    /// context mpv draws in current.
+    unsafe fn release(&mut self, gl: &glow::Context) {
+        if self.frame.allowed() {
+            self.pending_renderer_release = false;
             return;
         }
+        let release_renderer = std::mem::take(&mut self.pending_renderer_release);
+        // SAFETY: the caller has the context current.
+        unsafe {
+            if let Some(old) = self.target.take() {
+                old.delete(gl);
+            }
+            self.frame.discard_target();
+            if release_renderer && let Some(render) = self.render.as_ref() {
+                let previous_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
+                let previous_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
+                let _ = ffi::mpv_render_context_update(render.ptr);
+                if let Err(error) = render.skip_render() {
+                    log::debug!("mpv idle render pass: {error}");
+                }
+                restore(gl, previous_draw, previous_read);
+            }
+        }
+        crate::memory::trim_heap();
+    }
+
+    /// Brings the target up to date: makes the render context and a
+    /// `width`×`height` target (through `make`) when needed, and has mpv
+    /// render into it when a frame is due. Returns `Some(made)` when the
+    /// target holds a picture that may be shown, `made` telling whether the
+    /// target is new. Call with the context mpv draws in current; framebuffer
+    /// bindings are left changed.
+    unsafe fn update(
+        &mut self,
+        gl: &glow::Context,
+        get_proc_address: &GetProcAddress,
+        display: NativeDisplay,
+        width: i32,
+        height: i32,
+        make: impl FnOnce(&glow::Context, i32, i32) -> Result<Target, String>,
+    ) -> Option<bool> {
+        self.pending_renderer_release = false;
+        if self.failed {
+            return None;
+        }
         if self.render.is_none() {
-            // SAFETY: called from the paint callback, context current.
-            match unsafe {
-                RenderContext::new(
-                    &self.mpv,
-                    &self.get_proc_address,
-                    self.display,
-                    &self.repaint,
-                )
-            } {
+            // SAFETY: the caller has the context current.
+            match unsafe { RenderContext::new(&self.mpv, get_proc_address, display, &self.repaint) }
+            {
                 Ok(render) => self.render = Some(render),
                 Err(error) => {
                     log::error!("could not start the video renderer: {error}");
                     self.failed = true;
-                    return;
+                    return None;
                 }
             }
         }
+        // SAFETY: as above.
+        unsafe {
+            if self.frame.discard_target()
+                && let Some(old) = self.target.take()
+            {
+                old.delete(gl);
+            }
+            let resized = self
+                .target
+                .as_ref()
+                .is_none_or(|target| target.width != width || target.height != height);
+            if resized {
+                if let Some(old) = self.target.take() {
+                    old.delete(gl);
+                }
+                match make(gl, width, height) {
+                    Ok(target) => self.target = Some(target),
+                    Err(error) => {
+                        log::error!("could not make the video framebuffer: {error}");
+                        return None;
+                    }
+                }
+            }
+            let (Some(render), Some(target)) = (self.render.as_ref(), self.target.as_ref()) else {
+                return None;
+            };
+
+            let frame_due =
+                ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
+            if self.frame.allowed() && (frame_due || resized) {
+                let next = render.next_frame_info();
+                if frame_due && next.is_none() && !self.frame_info_missing {
+                    self.frame_info_missing = true;
+                    log::warn!("mpv did not report the next frame; using its update flag instead");
+                }
+                match render.render(target) {
+                    Ok(()) => {
+                        self.renders += 1;
+                        self.frame
+                            .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags)));
+                    }
+                    Err(error) => {
+                        log::warn!("mpv could not draw a frame: {error}");
+                        if resized {
+                            // The target was just recreated and nothing drew
+                            // into it: showing it would show undefined pixels.
+                            return None;
+                        }
+                    }
+                }
+            }
+            // A target that holds the previous video, or a new one with no
+            // frame yet, is not shown: the black backing egui drew stays.
+            self.frame.visible().then_some(resized)
+        }
+    }
+
+    /// The egui_glow paint callback: updates the target in eframe's own
+    /// context and blits it into the video's rectangle.
+    fn draw(&mut self, info: &egui::PaintCallbackInfo, gl: &glow::Context) {
+        let Gpu::Gl {
+            get_proc_address,
+            display,
+        } = self.gpu.clone()
+        else {
+            return;
+        };
         // egui's viewport_in_pixels clamps to the screen. A scrolling video
         // still needs its full framebuffer and destination, otherwise mpv
         // changes the aspect ratio as the picture leaves the window.
@@ -350,88 +486,37 @@ impl Inner {
         unsafe {
             let previous_draw = gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING);
             let previous_read = gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING);
-
-            if self.frame.discard_target()
-                && let Some(old) = self.target.take()
-            {
-                old.delete(gl);
+            let shown = self
+                .update(gl, &get_proc_address, display, width, height, |gl, w, h| {
+                    Target::new(gl, w, h)
+                })
+                .is_some();
+            if shown && let Some(target) = self.target.as_ref() {
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.framebuffer));
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, framebuffer(previous_draw));
+                // libmpv changes GL state, including the scissor test.
+                // Reinstate egui's clip before the blit so video cannot cover
+                // the toolbar.
+                gl.enable(glow::SCISSOR_TEST);
+                gl.scissor(
+                    clip.left_px,
+                    clip.from_bottom_px,
+                    clip.width_px,
+                    clip.height_px,
+                );
+                gl.blit_framebuffer(
+                    0,
+                    0,
+                    width,
+                    height,
+                    viewport.left_px,
+                    viewport.from_bottom_px,
+                    viewport.left_px + width,
+                    viewport.from_bottom_px + height,
+                    glow::COLOR_BUFFER_BIT,
+                    glow::NEAREST,
+                );
             }
-            let resized = self
-                .target
-                .as_ref()
-                .is_none_or(|target| target.width != width || target.height != height);
-            if resized {
-                if let Some(old) = self.target.take() {
-                    old.delete(gl);
-                }
-                match Target::new(gl, width, height) {
-                    Ok(target) => self.target = Some(target),
-                    Err(error) => {
-                        log::error!("could not make the video framebuffer: {error}");
-                        restore(gl, previous_draw, previous_read);
-                        return;
-                    }
-                }
-            }
-            let (Some(render), Some(target)) = (self.render.as_ref(), self.target.as_ref()) else {
-                return;
-            };
-
-            let frame_due =
-                ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
-            if self.frame.allowed() && (frame_due || resized) {
-                // SAFETY: called from the render callback.
-                let next = render.next_frame_info();
-                if frame_due && next.is_none() && !self.frame_info_missing {
-                    self.frame_info_missing = true;
-                    log::warn!("mpv did not report the next frame; using its update flag instead");
-                }
-                match render.render(target) {
-                    Ok(()) => self
-                        .frame
-                        .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags))),
-                    Err(error) => {
-                        log::warn!("mpv could not draw a frame: {error}");
-                        if resized {
-                            // The target was just recreated and nothing drew
-                            // into it: blitting would show undefined pixels.
-                            restore(gl, previous_draw, previous_read);
-                            return;
-                        }
-                    }
-                }
-            }
-            if !self.frame.visible() {
-                // The target holds the previous video, or the new one has not
-                // drawn a frame yet: leave the black backing egui drew instead
-                // of blitting it.
-                restore(gl, previous_draw, previous_read);
-                return;
-            }
-
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.framebuffer));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, framebuffer(previous_draw));
-            // libmpv changes GL state, including the scissor test. Reinstate
-            // egui's clip before the blit so video cannot cover the toolbar.
-            gl.enable(glow::SCISSOR_TEST);
-            gl.scissor(
-                clip.left_px,
-                clip.from_bottom_px,
-                clip.width_px,
-                clip.height_px,
-            );
-            gl.blit_framebuffer(
-                0,
-                0,
-                width,
-                height,
-                viewport.left_px,
-                viewport.from_bottom_px,
-                viewport.left_px + width,
-                viewport.from_bottom_px + height,
-                glow::COLOR_BUFFER_BIT,
-                glow::NEAREST,
-            );
             restore(gl, previous_draw, previous_read);
         }
     }
@@ -892,8 +977,10 @@ mod tests {
         let mpv = crate::Mpv::new(&ctx, 1080, 0.0, Vec::new()).unwrap();
         let surface = VideoSurface::new(
             mpv.handle(),
-            Arc::new(|_| std::ptr::null()),
-            NativeDisplay::None,
+            Gpu::Gl {
+                get_proc_address: Arc::new(|_| std::ptr::null()),
+                display: NativeDisplay::None,
+            },
             ctx.clone(),
         );
 

@@ -76,8 +76,8 @@ pub(super) fn handle(
     let focus = ctx.memory(|m| m.focused());
     let focused = focus.is_some();
     let player_focused = focus.is_some_and(|id| {
-        ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("video-keyboard-focus"))) == Some(id)
-            || ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("timeline-keyboard-focus")))
+        ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("video-keyboard-focus"))) == Some(id)
+            || ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique("timeline-keyboard-focus")))
                 == Some(id)
     });
     let controls_focused = focused && !player_focused;
@@ -543,10 +543,10 @@ mod tests {
     fn focused_volume_slider_owns_arrows_and_focused_video_space_pauses_once() {
         for video_focus in [false, true] {
             let ctx = egui::Context::default();
-            let id = egui::Id::new("focused-control");
+            let id = egui::Id::unique("focused-control");
             ctx.memory_mut(|m| m.request_focus(id));
             if video_focus {
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("video-keyboard-focus"), id));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::unique("video-keyboard-focus"), id));
             }
             let mut state = State {
                 view: View::Watch,

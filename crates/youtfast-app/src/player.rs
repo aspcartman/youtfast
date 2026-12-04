@@ -792,7 +792,7 @@ impl App {
     pub(super) fn sync_pip_bridge(&self, ctx: &egui::Context) -> bool {
         let demo_synthetic = cfg!(feature = "demo")
             && ctx.data(|d| {
-                d.get_temp::<bool>(egui::Id::new("synthetic-images"))
+                d.get_temp::<bool>(egui::Id::unique("synthetic-images"))
                     .unwrap_or(false)
             });
         self.state.pip_bridge.sync(

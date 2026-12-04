@@ -47,7 +47,7 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 tr(locale, hint).as_ref(),
                 locale,
                 widgets::SearchField::new(
-                    egui::Id::new("history search"),
+                    egui::Id::unique("history search"),
                     220.0_f32.min(ui.available_width()),
                 ),
             );

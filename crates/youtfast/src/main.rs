@@ -80,8 +80,18 @@ fn main() -> eframe::Result {
             .with_app_id("youtfast")
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([480.0, 360.0])
-            .with_icon(app_icon(128)),
-        // The video is drawn by libmpv's OpenGL renderer, so OpenGL it is.
+            .with_icon(app_icon(128))
+            // No title bar on macOS: the content fills the window and the
+            // window's buttons float over the top bar, which moves the window.
+            .with_fullsize_content_view(cfg!(target_os = "macos"))
+            .with_titlebar_shown(!cfg!(target_os = "macos"))
+            .with_title_shown(!cfg!(target_os = "macos")),
+        // macOS draws with wgpu on Metal; libmpv's OpenGL picture reaches it
+        // through an IOSurface. Elsewhere egui_glow blits libmpv's
+        // framebuffer, so OpenGL it is.
+        #[cfg(target_os = "macos")]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(not(target_os = "macos"))]
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

@@ -21,23 +21,23 @@ const ROW_HEIGHT: f32 = 38.0;
 
 /// Widget ID for the command palette's search text field.
 pub fn input_id() -> egui::Id {
-    egui::Id::new("command-palette-input")
+    egui::Id::unique("command-palette-input")
 }
 
 fn moved_id() -> egui::Id {
-    egui::Id::new("command-palette-cursor-moved")
+    egui::Id::unique("command-palette-cursor-moved")
 }
 
 fn was_open_id() -> egui::Id {
-    egui::Id::new("command-palette-was-open")
+    egui::Id::unique("command-palette-was-open")
 }
 
 fn focus_pending_id() -> egui::Id {
-    egui::Id::new("command-palette-focus-pending")
+    egui::Id::unique("command-palette-focus-pending")
 }
 
 fn previous_focus_id() -> egui::Id {
-    egui::Id::new("command-palette-previous-focus")
+    egui::Id::unique("command-palette-previous-focus")
 }
 
 fn mark_cursor_moved(ctx: &egui::Context) {
@@ -796,7 +796,7 @@ pub(super) fn show(
     let palette = state.palette;
     let spec = state.applied_interface_style.spec();
     let raised = widgets::on_card(&palette);
-    let id = egui::Id::new("command-palette");
+    let id = egui::Id::unique("command-palette");
     let width = (ctx.content_rect().width() - 48.0).clamp(260.0, 560.0);
     let max_list_height = (ctx.content_rect().height() - 180.0).clamp(140.0, 380.0);
 
@@ -909,7 +909,7 @@ fn draw_row(
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &item.label)
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, &item.label)
     });
     if !ui.is_rect_visible(rect) {
         return response;

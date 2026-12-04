@@ -59,7 +59,7 @@ All paths below are relative to [`crates/`](../crates/).
 | `youtfast-desktop` | `instance`: single instance; `diagnostics`: redacted logs; `updater`: verified release installation |
 | `youtfast-core` | `model`, `util`, `links`, `privacy`: shared types, formatting, URL parsing and controlled errors; no IO or drawing |
 | `youtfast-i18n` | Build script compiles catalogs from `assets/i18n` |
-| `youtfast-mpv` | `ffi`: client API 2.x; `Mpv`: player ownership/status; `render`: OpenGL video surface; `memory`: Linux/glibc allocator tuning and heap trimming |
+| `youtfast-mpv` | `ffi`: client API 2.x; `Mpv`: player ownership/status; `render`: OpenGL video surface (blitted by egui_glow, or on macOS shared with wgpu/Metal through an IOSurface in `render/metal.rs`); `memory`: Linux/glibc allocator tuning and heap trimming |
 | `youtfast-appearance` | `theme`, `icons`, `desktop_font`, `coverage`: palette, transitions, installed fonts, the bundled emoji and fallback faces, colour emoji, and desktop integration |
 
 Large modules split into feature submodules under `crates/youtfast-ui/src/` (`widgets/`, `player/`, `library/`, `settings/`) and `crates/youtfast-desktop/src/updater/` and re-export their public interfaces from the parent module.
@@ -121,6 +121,7 @@ flowchart TB
     Wait --> Decode[mpv decodes video stream]
     Decode --> FBO[OpenGL render API draws into framebuffer]
     FBO --> Blit[egui_glow callback blits inside the video rectangle]
+    FBO --> Surface[macOS: the framebuffer is an IOSurface egui draws as a wgpu texture]
 ```
 
 A failed retry also ends in the playback error. Bot checks and rate limits
@@ -172,8 +173,9 @@ Closing it pauses playback; desktop Play returns via `App::show_playing`.
 completely out of view; returning sets `State::watch_scroll_to_video`.
 Pop-out picture-in-picture opens a deferred viewport (requesting always-on-top
 where supported). Wayland compositors can match its `youtfast-pip` app ID.
-Alongside the in-window mini player, `player::pip` uses `eframe`'s `glow` backend;
-the backend shares one OpenGL context across viewports while switching surfaces,
+Alongside the in-window mini player, `player::pip` uses `eframe`'s `glow` backend
+(wgpu on macOS, where mpv keeps its own CGL context and every viewport draws the
+same IOSurface texture); the glow backend shares one OpenGL context across viewports while switching surfaces,
 and `VideoSurface::set_viewport` routes `frame_ready` repaints to the active
 viewport.
 Client-event wakeups always target root, which drains them in `App::logic`.

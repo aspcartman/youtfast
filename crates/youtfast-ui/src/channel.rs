@@ -233,7 +233,7 @@ fn tab_bar(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 ui.allocate_exact_size(vec2(galley.size().x, height), Sense::click());
             response.widget_info(|| {
                 egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
+                    egui::Role::Button,
                     ui.is_enabled(),
                     tab_label(&tab, locale),
                 )
@@ -283,7 +283,7 @@ fn channel_search(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         tr(locale, "Search this channel").as_ref(),
         locale,
         widgets::SearchField::new(
-            egui::Id::new("channel search"),
+            egui::Id::unique("channel search"),
             240.0_f32.min(ui.available_width()),
         ),
     );
@@ -677,7 +677,7 @@ mod tests {
                 "tab {label} extends outside the window"
             );
         }
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("channel search")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("channel search")));
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -752,6 +752,7 @@ mod tests {
             let scroll_event = egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
                 delta: egui::vec2(0.0, -20.0),
                 modifiers: egui::Modifiers::NONE,
             };

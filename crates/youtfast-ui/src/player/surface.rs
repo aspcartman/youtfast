@@ -109,12 +109,12 @@ pub(super) fn picture_rounded(
         });
     let demo_synthetic_images = cfg!(feature = "demo")
         && ui.ctx().data(|d| {
-            d.get_temp::<bool>(egui::Id::new("synthetic-picture"))
+            d.get_temp::<bool>(egui::Id::unique("synthetic-picture"))
                 .unwrap_or(true)
         })
         && ui
             .ctx()
-            .data(|d| d.get_temp::<bool>(egui::Id::new("synthetic-images")))
+            .data(|d| d.get_temp::<bool>(egui::Id::unique("synthetic-images")))
             .unwrap_or(false);
     let retry_hint = state
         .player_error

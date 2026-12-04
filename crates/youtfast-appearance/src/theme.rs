@@ -667,7 +667,7 @@ pub struct StyleSpec {
 }
 
 fn style_id() -> egui::Id {
-    egui::Id::new("youtfast-interface-style")
+    egui::Id::unique("youtfast-interface-style")
 }
 
 /// The active [`InterfaceStyle`] stored on `ctx`, defaulting to [`InterfaceStyle::default`].
@@ -1544,7 +1544,7 @@ fn draws_with_inter(fonts: &egui::FontDefinitions) -> bool {
     fonts
         .font_data
         .get(fastframe_fonts::INTER_REGULAR)
-        .is_some_and(|data| same_font(&data.font, fastframe_fonts::INTER))
+        .is_some_and(|data| same_font((*data.font).as_ref(), fastframe_fonts::INTER))
 }
 
 fn same_font(font: &[u8], inter: &[u8]) -> bool {
@@ -1765,7 +1765,7 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette, interface_style: Inte
     visuals.window_fill = palette.overlay;
     visuals.extreme_bg_color = palette.surface;
     visuals.faint_bg_color = palette.surface;
-    visuals.code_bg_color = palette.surface;
+    visuals.code.bg_color = palette.surface;
     visuals.override_text_color = Some(palette.text);
     visuals.weak_text_color = Some(palette.secondary);
     visuals.hyperlink_color = palette.blue;
@@ -1846,7 +1846,8 @@ pub fn apply_style(ctx: &egui::Context, palette: &Palette, interface_style: Inte
     visuals.widgets.open.bg_fill = palette.surface_hover;
     visuals.widgets.open.weak_bg_fill = palette.surface_hover;
     visuals.text_cursor.stroke = Stroke::new(2.0, palette.accent);
-    visuals.striped = false;
+    visuals.grid.striped = false;
+    visuals.table.striped = false;
     visuals.slider_trailing_fill = true;
     visuals.handle_shape = egui::style::HandleShape::Circle;
     ctx.set_visuals(visuals);
@@ -2083,7 +2084,7 @@ mod tests {
             other.families[&egui::FontFamily::Proportional][..]
         );
         assert!(same_font(
-            &other.font_data[TABULAR].font,
+            (*other.font_data[TABULAR].font).as_ref(),
             fastframe_fonts::INTER
         ));
     }

@@ -80,17 +80,17 @@ fn video_tab(
     let tab_size = vec2(204.0, tab_height);
     let (rect, response) = ui.allocate_exact_size(tab_size, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, title)
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, title)
     });
     let close_rect =
         Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(22.0, 22.0));
     let close_hint = tr(locale, "Close tab");
     let close_response = ui
-        .interact(close_rect, ui.id().with("close-tab"), Sense::click())
+        .interact(close_rect, ui.scope_id().with("close-tab"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(close_hint.as_ref());
     close_response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, close_hint.as_ref())
+        egui::WidgetInfo::labeled(egui::Role::Button, true, close_hint.as_ref())
     });
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

@@ -58,8 +58,8 @@ pub fn run(cli: &crate::Cli) -> eframe::Result {
             fastframe_icons::install::<youtfast_appearance::icons::Icon>(&cc.egui_ctx);
             egui_extras::install_image_loaders(&cc.egui_ctx);
             cc.egui_ctx.data_mut(|d| {
-                d.insert_temp(egui::Id::new("synthetic-images"), true);
-                d.insert_temp(egui::Id::new("synthetic-picture"), player_picture);
+                d.insert_temp(egui::Id::unique("synthetic-images"), true);
+                d.insert_temp(egui::Id::unique("synthetic-picture"), player_picture);
             });
             let mut state = fixture(&page);
             if page == "player-error" {
@@ -308,7 +308,7 @@ impl eframe::App for Demo {
         let mut actions = self.state.pip_bridge.take_actions();
         if self.state.pip_open {
             let synthetic = ui.ctx().data(|d| {
-                d.get_temp::<bool>(egui::Id::new("synthetic-images"))
+                d.get_temp::<bool>(egui::Id::unique("synthetic-images"))
                     .unwrap_or(false)
             });
             self.state
@@ -641,7 +641,7 @@ impl eframe::App for Demo {
                 Action::MarkRenaming { id, name } => {
                     self.state.renaming = Some((id, name));
                     ui.ctx().memory_mut(|memory| {
-                        memory.request_focus(egui::Id::new("rename account"));
+                        memory.request_focus(egui::Id::unique("rename account"));
                     });
                 }
                 Action::SetRenameDraft { id, name } => {
@@ -1275,7 +1275,7 @@ mod tests {
         for paused in [false, true] {
             let ctx = egui::Context::default();
             ctx.set_embed_viewports(false);
-            ctx.data_mut(|data| data.insert_temp(egui::Id::new("synthetic-images"), true));
+            ctx.data_mut(|data| data.insert_temp(egui::Id::unique("synthetic-images"), true));
             theme::install_fonts(&ctx);
             fastframe_icons::install::<youtfast_appearance::icons::Icon>(&ctx);
             let mut frame = eframe::Frame::_new_kittest();

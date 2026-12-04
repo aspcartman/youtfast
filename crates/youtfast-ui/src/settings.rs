@@ -83,7 +83,7 @@ pub(crate) fn column<R>(
 
 /// Scroll the Settings page to `group` on the next frame.
 pub(super) fn jump_to(ctx: &egui::Context, group: youtfast_core::model::SettingsGroup) {
-    let id = egui::Id::new("settings-index");
+    let id = egui::Id::unique("settings-index");
     let chosen = group.index();
     let mut index: IndexState = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     index.jump = Some(chosen);
@@ -108,7 +108,7 @@ pub fn show(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         let left = centered_left(page.width(), block);
         let offset = left + block - width;
 
-        let id = egui::Id::new("settings-index");
+        let id = egui::Id::unique("settings-index");
         let mut index: IndexState = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
         if let Some(group) = state.settings_group {
             let chosen = group.index();
@@ -181,7 +181,7 @@ fn group_index(ui: &mut Ui, state: &State, current: usize) -> Option<usize> {
             ui.allocate_exact_size(vec2(ui.available_width(), INDEX_ROW), Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 ui.is_enabled(),
                 group == current,
                 name.as_ref(),
@@ -222,7 +222,7 @@ fn group_index(ui: &mut Ui, state: &State, current: usize) -> Option<usize> {
     // of going out on one and coming on at the other.
     let step = INDEX_ROW + ui.spacing().item_spacing.y;
     let at = ui.ctx().animate_value_with_time(
-        ui.id().with("bar"),
+        ui.scope_id().with("bar"),
         current as f32,
         ui.style().animation_time * 1.5,
     );
@@ -316,7 +316,7 @@ pub(super) fn switch_row(
     on: bool,
     name: &str,
 ) -> bool {
-    let id = ui.id().with(("switch-row", label));
+    let id = ui.scope_id().with(("switch-row", label));
     // The row's click is read where the last frame drew it, before the
     // switch is added: the switch then stays above it and keeps its own
     // clicks and the keyboard's focus.
@@ -389,7 +389,7 @@ pub(super) fn switch(ui: &mut Ui, palette: &Palette, on: bool, label: &str) -> R
     let (rect, response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
     let enabled = ui.is_enabled();
     response
-        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, label));
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, label));
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

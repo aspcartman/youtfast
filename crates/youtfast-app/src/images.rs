@@ -200,7 +200,7 @@ pub fn evict_prefix(ctx: &Context, prefix: &str) {
     }
 }
 fn id() -> Id {
-    Id::new("youtfast-remote-images")
+    Id::unique("youtfast-remote-images")
 }
 /// How many remote images are kept as drawn this minute: what the views'
 /// tests check to see that only visible rows ask for thumbnails.
@@ -224,7 +224,7 @@ pub fn remote(ui: &Ui, url: &str) -> Image<'static> {
     #[cfg(feature = "demo")]
     if ui
         .ctx()
-        .data(|d| d.get_temp::<bool>(egui::Id::new("synthetic-images")))
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("synthetic-images")))
         .unwrap_or(false)
     {
         return Image::from_bytes(

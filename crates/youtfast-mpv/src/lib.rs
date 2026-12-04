@@ -20,7 +20,7 @@ use std::fmt;
 use std::sync::Arc;
 
 pub use memory::configure_allocator;
-pub use render::{GetProcAddress, NativeDisplay, VideoSurface};
+pub use render::{GetProcAddress, Gpu, NativeDisplay, VideoSurface};
 
 /// The streams mpv asks yt-dlp for: the best video with the best sound, or
 /// the best single file when a video has no separate streams. "Best" is

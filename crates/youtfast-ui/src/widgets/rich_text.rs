@@ -91,16 +91,32 @@ fn span_at<'a>(
     at: Pos2,
     links: &'a [(std::ops::Range<usize>, usize)],
 ) -> Option<&'a (std::ops::Range<usize>, usize)> {
-    for row in &galley.rows {
-        for glyph in &row.row.glyphs {
-            let rect = glyph.logical_rect().translate(row.pos.to_vec2());
-            if rect.contains(at) {
-                let byte = glyph.cluster as usize;
-                return links.iter().find(|(range, _)| range.contains(&byte));
-            }
+    for (_, row, glyph, byte) in glyph_bytes(galley) {
+        let rect = glyph.logical_rect().translate(row.pos.to_vec2());
+        if rect.contains(at) {
+            return links.iter().find(|(range, _)| range.contains(&byte));
         }
     }
     None
+}
+
+/// Every glyph of `galley` with its row index, its row and the byte offset of
+/// its char in the job's text. Stock egui lays one glyph per char and drops
+/// the newline that ends a row, so walking the text's chars alongside the
+/// glyphs recovers the offsets.
+fn glyph_bytes(galley: &Galley) -> Vec<(usize, &egui::epaint::text::PlacedRow, &egui::epaint::text::Glyph, usize)> {
+    let text = &galley.job.text;
+    let mut bytes = text.char_indices().map(|(byte, _)| byte);
+    let mut out = Vec::new();
+    for (index, row) in galley.rows.iter().enumerate() {
+        for glyph in &row.row.glyphs {
+            out.push((index, row, glyph, bytes.next().unwrap_or(text.len())));
+        }
+        if row.ends_with_newline {
+            bytes.next();
+        }
+    }
+    out
 }
 
 /// A laid-out `rich_text`, kept while its spans, width, colours, row limit
@@ -182,9 +198,9 @@ pub fn rich_text(
     {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         // Underline the hovered link's glyphs.
-        for row in &galley.rows {
-            for glyph in &row.row.glyphs {
-                if !range.contains(&(glyph.cluster as usize)) {
+        {
+            for (_, row, glyph, byte) in glyph_bytes(&galley) {
+                if !range.contains(&byte) {
                     continue;
                 }
                 let rect = glyph
@@ -248,9 +264,8 @@ mod tests {
             targets.clear();
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape {
-                    for (row_index, row) in text.galley.rows.iter().enumerate() {
-                        for glyph in &row.row.glyphs {
-                            let byte = glyph.cluster as usize;
+                    {
+                        for (row_index, row, glyph, byte) in glyph_bytes(&text.galley) {
                             let pos = text.pos
                                 + row.pos.to_vec2()
                                 + glyph.logical_rect().center().to_vec2();
@@ -397,9 +412,8 @@ mod tests {
             targets.clear();
             for shape in &output.shapes {
                 if let egui::Shape::Text(text) = &shape.shape {
-                    for row in &text.galley.rows {
-                        for glyph in &row.row.glyphs {
-                            let byte = glyph.cluster as usize;
+                    {
+                        for (_, row, glyph, byte) in glyph_bytes(&text.galley) {
                             let start = spans[0].text().len();
                             if (start..start + spans[1].text().len()).contains(&byte) {
                                 targets.push(
