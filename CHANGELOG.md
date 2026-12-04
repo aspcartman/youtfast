@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Collapsed sidebar unfolds on hover**: resting the pointer on the icon rail for 50 ms slides the full sidebar out over the page, without moving the page or a playing video; it folds back when the pointer leaves.
 - **Video tabs are remembered**: the tabs open when YouTFast quits come back on the next launch as background tabs; none plays until chosen, and it resumes where history left it. They stay on this device: device sync and backups leave them out.
 - **Theater mode** keeps the sidebar, and with it the video tabs, on screen.
 - **Smooth scrolling while a video plays**: mpv no longer holds the interface thread until each video frame's display time (about 13 ms per frame at 60 fps), and on macOS the copy of each frame for Metal is fenced instead of waited for with `glFinish`; drawing the video now costs the interface under 1 ms per frame at p90.
