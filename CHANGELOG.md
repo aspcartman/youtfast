@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Resizable sidebar**: drag the open sidebar's right edge to make it wider or narrower (180 to 480 points); the width is remembered, and the collapsed rail unfolds to it on hover.
 - **Drag to reorder video tabs**: drag a tab in the sidebar's Tabs section to another place; a line marks where it will land, and the new order is remembered with the tabs.
 - **Sidebar scrollbar** floats over the rows instead of reserving a gutter, giving tab titles and channel names that width back.
 - **Collapsed sidebar unfolds on hover**: resting the pointer on the icon rail for 50 ms slides the full sidebar out over the page, without moving the page or a playing video; it folds back when the pointer leaves.

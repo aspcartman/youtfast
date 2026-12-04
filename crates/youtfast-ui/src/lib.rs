@@ -585,6 +585,8 @@ fn suggestions(
 /// avatars, each named on hover.
 /// How long the pointer rests on the collapsed rail before it unfolds.
 const SIDEBAR_HOVER_DELAY: f64 = 0.05;
+/// The widths the open sidebar's edge can be dragged between.
+const SIDEBAR_WIDTHS: std::ops::RangeInclusive<f32> = 180.0..=480.0;
 
 fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     // The watch page and narrow windows start folded to the rail; from the
@@ -594,23 +596,31 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let collapsed = state.settings.sidebar_collapsed || (!state.sidebar_toggled && automatic_rail);
     let palette = &state.palette;
     let spec = state.applied_interface_style.spec();
+    let ctx = ui.ctx().clone();
+    // The open width: the one being dragged to, else the saved one, else
+    // the style's.
+    let width_id = egui::Id::unique("sidebar-width");
+    let open = ctx
+        .data(|data| data.get_temp::<f32>(width_id))
+        .or(state.settings.sidebar_width.map(f32::from))
+        .unwrap_or(spec.sidebar_open)
+        .clamp(*SIDEBAR_WIDTHS.start(), *SIDEBAR_WIDTHS.end());
     let width = if spec.sidebar_animate {
         let collapsed_t = ui.ctx().animate_bool_with_easing(
             egui::Id::unique("sidebar-collapsed-t"),
             collapsed,
             egui::emath::easing::cubic_out,
         );
-        egui::lerp(spec.sidebar_open..=spec.sidebar_rail, collapsed_t)
+        egui::lerp(open..=spec.sidebar_rail, collapsed_t)
     } else if collapsed {
         spec.sidebar_rail
     } else {
-        spec.sidebar_open
+        open
     };
     // Collapsed, the rail unfolds over the page once the pointer has rested
     // on it for SIDEBAR_HOVER_DELAY, and folds back when the pointer leaves.
     // The panel keeps reserving the rail's width, so the page (and a playing
     // video) never reflows.
-    let ctx = ui.ctx().clone();
     let hover_id = egui::Id::unique("sidebar-hover");
     let unfold = {
         let shown: egui::Rect = ctx
@@ -636,8 +646,8 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let unfold_t =
         ctx.animate_bool_with_easing(hover_id.with("t"), unfold, egui::emath::easing::cubic_out);
     let overlay = unfold_t > 0.0;
-    let drawn = egui::lerp(width..=spec.sidebar_open.max(width), unfold_t);
-    let draw_collapsed = drawn < (spec.sidebar_open + spec.sidebar_rail) * 0.5;
+    let drawn = egui::lerp(width..=open.max(width), unfold_t);
+    let draw_collapsed = drawn < (open + spec.sidebar_rail) * 0.5;
     let inset = spec.sidebar_inset;
     let outer_frame = if inset > 0 {
         Frame::new().fill(palette.window).inner_margin(Margin {
@@ -739,6 +749,30 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
         panel
     };
     ctx.data_mut(|data| data.insert_temp(hover_id, shown));
+    // The open sidebar's right edge resizes it; the width is saved when let
+    // go, and the hover-unfolded rail opens to it too.
+    if !collapsed {
+        let edge = egui::Rect::from_x_y_ranges(
+            panel.right() - 3.0..=panel.right() + 3.0,
+            panel.y_range(),
+        );
+        let handle = ui
+            .interact(edge, width_id.with("edge"), egui::Sense::drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        if handle.dragged() {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if let Some(pointer) = ctx.pointer_interact_pos() {
+                let dragged = (pointer.x - panel.left() - f32::from(inset))
+                    .clamp(*SIDEBAR_WIDTHS.start(), *SIDEBAR_WIDTHS.end());
+                ctx.data_mut(|data| data.insert_temp(width_id, dragged));
+            }
+        }
+        if handle.drag_stopped()
+            && let Some(dragged) = ctx.data_mut(|data| data.remove_temp::<f32>(width_id))
+        {
+            actions.push(Action::SetSidebarWidth(dragged.round() as u16));
+        }
+    }
     if inset == 0 && spec.hairline_dividers {
         let rect = panel_response.response.rect;
         ui.painter().vline(
@@ -1854,6 +1888,61 @@ mod tests {
         let (labels, width) = frame(2.0, away);
         assert!(!labels, "leaving folds it back");
         assert_eq!(width, rail_width);
+    }
+
+    #[test]
+    fn dragging_the_open_sidebar_edge_saves_its_width() {
+        let ctx = egui::Context::default();
+        let mut state = State::default();
+        let mut actions = Vec::new();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>, state: &mut State| {
+            time += 0.1;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(1512.0, 906.0),
+                    )),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| show(ui, state, None, None, &mut actions),
+            );
+            output.textures_delta.clear();
+            ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::unique("sidebar-hover")))
+                .expect("the sidebar's rect")
+        };
+        let panel = frame(Vec::new(), &mut state);
+        let edge = egui::pos2(panel.right(), 400.0);
+        let to = edge + vec2(100.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(edge), button(edge, true)],
+            vec![egui::Event::PointerMoved(edge + vec2(20.0, 0.0))],
+            vec![egui::Event::PointerMoved(to)],
+        ] {
+            frame(events, &mut state);
+        }
+        let dragging = frame(Vec::new(), &mut state);
+        assert!((dragging.width() - panel.width() - 100.0).abs() < 1.0);
+        frame(vec![button(to, false)], &mut state);
+        let saved = actions.iter().find_map(|action| match action {
+            Action::SetSidebarWidth(width) => Some(f32::from(*width)),
+            _ => None,
+        });
+        // The panel started at the style's width and was pulled 100 wider.
+        let expected = state.applied_interface_style.spec().sidebar_open + 100.0;
+        assert!(
+            saved.is_some_and(|width| (width - expected).abs() < 1.0),
+            "{saved:?} vs {expected}"
+        );
     }
 
     /// Draws one frame and reports the left edge of the sidebar's nav label:
