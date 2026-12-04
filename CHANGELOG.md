@@ -15,6 +15,11 @@ are the distribution record.
 - **Video tabs** moved from the strip above the page into a Tabs section of the sidebar, between the views and the subscribed channels; the whole sidebar now scrolls as one list instead of only its channels.
 - **Video tabs** keep watch-page state (details, bounded comments and replies, SponsorBlock segments, scroll offset, exact playback position, pause state, audio-only mode and manual speed) across tab switches, hold up to two recently used inactive tabs warm in a bounded `K = 3` LRU pool with shrunk buffers and a five-minute idle timeout for instant switching, and reuse in-memory direct stream URLs (with automatic `yt-dlp` fallback) when returning to older cold tabs.
 
+### Fixed
+
+- **Paste and copy in text fields**: the window's clipboard support was not built in, so Cmd/Ctrl+V pasted nothing into the search field.
+- **macOS**: launching no longer shows a "Where is use_default?" application picker; YouTFast names itself as the notifying application before its first notification.
+
 ## [0.12.0] - 2026-12-01
 
 ### Added
