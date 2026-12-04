@@ -652,6 +652,21 @@ pub fn video_card(
     width: f32,
     locale: Locale,
 ) -> Response {
+    video_card_noted(ui, state, video, None, watched, selected, width, locale)
+}
+
+/// [`video_card`] with a `note` after the meta line, as in [`video_row`].
+#[allow(clippy::too_many_arguments)]
+pub fn video_card_noted(
+    ui: &mut Ui,
+    state: &State,
+    video: &Video,
+    note: Option<&str>,
+    watched: Option<f32>,
+    selected: bool,
+    width: f32,
+    locale: Locale,
+) -> Response {
     let palette = &state.palette;
     let pad = 6.0;
     let thumb = vec2(width - 2.0 * pad, (width - 2.0 * pad) * 9.0 / 16.0);
@@ -692,7 +707,7 @@ pub fn video_card(
         ui,
         state,
         video,
-        None,
+        note,
         response.id,
         pos2(thumb_rect.left() + 46.0, thumb_rect.bottom() + 10.0),
         (thumb.x - 78.0).max(20.0),

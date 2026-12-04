@@ -20,8 +20,8 @@ pub(crate) use video::{
     video_accessible_label, video_thumbnail,
 };
 pub use video::{
-    short_uv, video_card, video_card_height, video_interactions, video_row, video_row_large,
-    watched,
+    short_uv, video_card, video_card_height, video_card_noted, video_interactions, video_row,
+    video_row_large, watched,
 };
 
 use youtfast_i18n::{Locale, format as trf, gettext as tr};
