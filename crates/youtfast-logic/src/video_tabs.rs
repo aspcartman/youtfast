@@ -126,6 +126,16 @@ impl<C> VideoTabs<C> {
             && (self.new_tab_pending || self.video(id).is_some())
     }
 
+    /// Moves the tab of `id` to `index` (clamped), the others keeping their
+    /// order: dragging a tab in the sidebar.
+    pub fn move_to(&mut self, id: &str, index: usize) {
+        let Some(from) = self.tabs.iter().position(|tab| tab.video.id == id) else {
+            return;
+        };
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(index.min(self.tabs.len()), tab);
+    }
+
     pub fn close(&mut self, id: &str) {
         let Some(index) = self.tabs.iter().position(|tab| tab.video.id == id) else {
             return;
@@ -146,6 +156,25 @@ impl<C> VideoTabs<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_to_reorders_and_keeps_the_active_tab() {
+        let mut tabs = VideoTabs::<()>::default();
+        for id in ["a", "b", "c", "d"] {
+            tabs.add(Video::from_id(id.into()));
+        }
+        tabs.open(Video::from_id("b".into()));
+        let order = |tabs: &VideoTabs<()>| tabs.videos().map(|v| v.id.clone()).collect::<Vec<_>>();
+        tabs.move_to("a", 2);
+        assert_eq!(order(&tabs), ["b", "c", "a", "d"]);
+        tabs.move_to("d", 0);
+        assert_eq!(order(&tabs), ["d", "b", "c", "a"]);
+        tabs.move_to("b", 99);
+        assert_eq!(order(&tabs), ["d", "c", "a", "b"]);
+        tabs.move_to("missing", 0);
+        assert_eq!(order(&tabs), ["d", "c", "a", "b"]);
+        assert_eq!(tabs.active(), Some("b"));
+    }
 
     #[test]
     fn background_open_preserves_selection_and_switch_returns_contexts() {

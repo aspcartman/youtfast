@@ -53,6 +53,8 @@ pub enum Action {
     OpenVideoTab(Video),
     SelectVideoTab(String),
     CloseVideoTab(String),
+    /// A tab dragged to another place in the list: its id and new index.
+    MoveVideoTab(String, usize),
     /// The "+" button: go Home and open the next video in a new tab.
     NewVideoTab,
     /// Goes back to where the current page was opened from.
