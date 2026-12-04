@@ -184,7 +184,7 @@ Client-event wakeups always target root, which drains them in `App::logic`.
 ```mermaid
 stateDiagram-v2
     Inline: Inline Player (aspect-aware 16:9 box)
-    Theater: Theater Mode (full content width)
+    Theater: Theater Mode (full content width beside the sidebar)
     Fullscreen: Fullscreen Window
     Mini: Floating Mini Player (PiP)
 
