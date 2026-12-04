@@ -85,6 +85,20 @@ fn video_tab(
     } else {
         display_title
     };
+    // The close button only shows, and only takes room from the title,
+    // while the row is under the pointer (or the button has the keyboard).
+    let row = Rect::from_min_size(
+        ui.next_widget_position(),
+        vec2(ui.available_width(), fold.row_height()),
+    );
+    let close_id = ui.scope_id().with("close-tab");
+    let hovered =
+        ui.rect_contains_pointer(row) || ui.memory(|memory| memory.has_focus(close_id));
+    let reveal = ui.ctx().animate_bool_with_easing(
+        close_id.with("reveal"),
+        hovered,
+        egui::emath::easing::cubic_out,
+    );
     let mark = widgets::Mark::Thumbnail(widgets::video_thumbnail(ui, state, video));
     let response = widgets::sidebar_row(
         ui,
@@ -94,19 +108,19 @@ fn video_tab(
         title,
         None,
         selected,
-        28.0 * fold.open,
+        28.0 * fold.open * reveal,
         Sense::click_and_drag(),
     );
     let rect = response.rect;
-    // The close button fades in with the labels, and only answers once
-    // it can be seen.
-    let shown = ((fold.open - 0.5) * 2.0).clamp(0.0, 1.0);
-    let close = (shown > 0.0).then(|| {
+    // It fades in with the labels too, and only answers once they show.
+    let open = ((fold.open - 0.5) * 2.0).clamp(0.0, 1.0);
+    let shown = open * reveal;
+    let close = (open > 0.0).then(|| {
         let close_rect =
             Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(22.0, 22.0));
         let close_hint = tr(locale, "Close tab");
         let close_response = ui
-            .interact(close_rect, ui.scope_id().with("close-tab"), Sense::click())
+            .interact(close_rect, close_id, Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(close_hint.as_ref());
         close_response.widget_info(|| {
@@ -282,6 +296,55 @@ mod tests {
             actions,
             vec![Action::MoveVideoTab("first000000".into(), 2)]
         );
+    }
+
+    #[test]
+    fn the_close_button_takes_room_from_the_title_only_while_hovered() {
+        use youtfast_core::model::Video;
+        let ctx = egui::Context::default();
+        youtfast_appearance::theme::install_fonts(&ctx);
+        let mut state = State::default();
+        state.video_tabs.add(Video {
+            // One long word, so the title is cut at a letter, not a space.
+            title: format!("Along{}", "o".repeat(80)),
+            ..Video::from_id("first000000".into())
+        });
+        let mut time = 0.0;
+        // The title's drawn width after a second with the pointer at `pointer`.
+        let mut title_width = |pointer: egui::Pos2| {
+            let mut width = 0.0;
+            for _ in 0..10 {
+                time += 0.1;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(240.0, 300.0),
+                        )),
+                        time: Some(time),
+                        events: vec![egui::Event::PointerMoved(pointer)],
+                        ..Default::default()
+                    },
+                    |ui| sidebar_section(ui, &state, OPEN, &mut Vec::new()),
+                );
+                output.textures_delta.clear();
+                width = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text().starts_with("Along") => {
+                            Some(text.galley.size().x)
+                        }
+                        _ => None,
+                    })
+                    .expect("title drawn");
+            }
+            width
+        };
+        let away = title_width(egui::pos2(500.0, 500.0));
+        // The tab's row sits under the Tabs heading.
+        let over = title_width(egui::pos2(100.0, 60.0));
+        assert!(over + 20.0 < away, "hovered {over} vs away {away}");
     }
 
     #[test]
