@@ -29,4 +29,7 @@ osascript -e 'quit app id "io.github.bcosta19.YouTFast"' 2>/dev/null || true
 while pgrep -x youtfast >/dev/null; do sleep 0.2; done
 rm -rf /Applications/YouTFast.app
 ditto "$app" /Applications/YouTFast.app
+# Launch Services caches Info.plist's LSEnvironment (the PATH that finds
+# yt-dlp and mpv); re-register so Dock and Finder launches see the new one.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/YouTFast.app
 echo "Installed YouTFast $version"
