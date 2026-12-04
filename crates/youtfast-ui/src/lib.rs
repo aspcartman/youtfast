@@ -579,15 +579,15 @@ fn suggestions(
     }
 }
 
-/// The sidebar: the `YouTFast` wordmark and the collapse toggle, the
-/// views as nav items (icon and label), then the channels subscribed to.
-/// Collapsed (`b`), it is a rail of the views' icons and the channels'
-/// avatars, each named on hover.
 /// How long the pointer rests on the collapsed rail before it unfolds.
 const SIDEBAR_HOVER_DELAY: f64 = 0.05;
 /// The widths the open sidebar's edge can be dragged between.
 const SIDEBAR_WIDTHS: std::ops::RangeInclusive<f32> = 180.0..=480.0;
 
+/// The sidebar: the views, the video tabs, then the channels subscribed
+/// to, as rows of a mark and a label. Collapsed (`b`), the same rows fold
+/// to a rail of bigger marks, each named on hover; every row and heading
+/// follows one fold value, so folding and unfolding animate continuously.
 fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     // The watch page and narrow windows start folded to the rail; from the
     // toggle's first press the saved choice rules every page (#25).
@@ -600,7 +600,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     // The open width: the one being dragged to, else the saved one, else
     // the style's.
     let width_id = egui::Id::unique("sidebar-width");
-    let open = ctx
+    let open_width = ctx
         .data(|data| data.get_temp::<f32>(width_id))
         .or(state.settings.sidebar_width.map(f32::from))
         .unwrap_or(spec.sidebar_open)
@@ -611,11 +611,11 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             collapsed,
             egui::emath::easing::cubic_out,
         );
-        egui::lerp(open..=spec.sidebar_rail, collapsed_t)
+        egui::lerp(open_width..=spec.sidebar_rail, collapsed_t)
     } else if collapsed {
         spec.sidebar_rail
     } else {
-        open
+        open_width
     };
     // Collapsed, the rail unfolds over the page once the pointer has rested
     // on it for SIDEBAR_HOVER_DELAY, and folds back when the pointer leaves.
@@ -646,8 +646,10 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let unfold_t =
         ctx.animate_bool_with_easing(hover_id.with("t"), unfold, egui::emath::easing::cubic_out);
     let overlay = unfold_t > 0.0;
-    let drawn = egui::lerp(width..=open.max(width), unfold_t);
-    let draw_collapsed = drawn < (open + spec.sidebar_rail) * 0.5;
+    let drawn = egui::lerp(width..=open_width.max(width), unfold_t);
+    // How far the drawn sidebar is unfolded, which every row follows.
+    let open =
+        ((drawn - spec.sidebar_rail) / (open_width - spec.sidebar_rail)).clamp(0.0, 1.0);
     let inset = spec.sidebar_inset;
     let outer_frame = if inset > 0 {
         Frame::new().fill(palette.window).inner_margin(Margin {
@@ -671,6 +673,12 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let mut draw_body = |ui: &mut egui::Ui| {
         let mut draw_items = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            // The rail's content width is what the drawn sidebar's is, less
+            // the width it has unfolded by.
+            let fold = widgets::Fold {
+                open,
+                rail: ui.available_width() - (drawn - spec.sidebar_rail),
+            };
             for (index, (icon, view, label, count)) in sidebar_items(state).into_iter().enumerate()
             {
                 let selected = state.view == view
@@ -679,14 +687,24 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 if view == View::Account && index > 0 {
                     ui.add_space(12.0);
                 }
-                if widgets::nav_item(ui, palette, icon, &label, count, selected, draw_collapsed)
-                    .clicked()
-                {
+                let mark = widgets::Mark::Icon(icon);
+                let row = widgets::sidebar_row(
+                    ui,
+                    palette,
+                    fold,
+                    mark,
+                    &label,
+                    count,
+                    selected,
+                    0.0,
+                    egui::Sense::click(),
+                );
+                if row.clicked() {
                     actions.push(Action::Navigate(view));
                 }
             }
-            video_tabs::sidebar_section(ui, state, draw_collapsed, actions);
-            sidebar_channels(ui, state, draw_collapsed, actions);
+            video_tabs::sidebar_section(ui, state, fold, actions);
+            sidebar_channels(ui, state, fold, actions);
         };
         // One scroll area for the whole sidebar: views, tabs and channels.
         let mut draw_contents = |ui: &mut egui::Ui| {
@@ -874,8 +892,12 @@ fn sidebar_items(state: &State) -> Vec<(Icon, View, Cow<'_, str>, Option<usize>)
 
 /// YouTube's sidebar lists the channels subscribed to under the views:
 /// the account's when signed in and loaded, this device's otherwise.
-/// `collapsed` draws only their avatars, without the heading.
-fn sidebar_channels(ui: &mut egui::Ui, state: &State, collapsed: bool, actions: &mut Vec<Action>) {
+fn sidebar_channels(
+    ui: &mut egui::Ui,
+    state: &State,
+    fold: widgets::Fold,
+    actions: &mut Vec<Action>,
+) {
     let locale = state.settings.language;
 
     let channels = match state.account_subscriptions.items() {
@@ -891,38 +913,27 @@ fn sidebar_channels(ui: &mut egui::Ui, state: &State, collapsed: bool, actions: 
         }
         _ => None,
     };
-    ui.add_space(16.0);
-    if !collapsed {
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new(tr(locale, "Subscriptions").as_ref())
-                    .font(theme::semibold(14.0))
-                    .color(state.palette.secondary),
-            );
-        });
-        ui.add_space(4.0);
-    }
+    widgets::sidebar_heading(ui, &state.palette, fold, &tr(locale, "Subscriptions"));
     // Rows outside the sidebar's scroll viewport are skipped.
-    results::virtual_rows(
-        ui,
-        if collapsed { 38.0 } else { 36.0 },
-        channels.len(),
-        None,
-        |ui, index| {
-            let channel = &channels[index];
-            let selected = open == Some(channel.id.as_str());
-            let response = if collapsed {
-                widgets::channel_avatar(ui, &state.palette, channel, selected)
-                    .on_hover_text(&channel.name)
-            } else {
-                widgets::channel_item(ui, &state.palette, channel, selected)
-            };
-            if response.clicked() {
-                actions.push(Action::OpenChannel(channel.clone()));
-            }
-        },
-    );
+    results::virtual_rows(ui, fold.row_height(), channels.len(), None, |ui, index| {
+        let channel = &channels[index];
+        let selected = open == Some(channel.id.as_str());
+        let mark = widgets::Mark::Avatar(channel.avatar.as_deref(), &channel.name);
+        let response = widgets::sidebar_row(
+            ui,
+            &state.palette,
+            fold,
+            mark,
+            &channel.name,
+            None,
+            selected,
+            0.0,
+            egui::Sense::click(),
+        );
+        if response.clicked() {
+            actions.push(Action::OpenChannel(channel.clone()));
+        }
+    });
 }
 
 /// The last notice as a toast at the bottom right: an icon (the alert one
@@ -1888,6 +1899,79 @@ mod tests {
         let (labels, width) = frame(2.0, away);
         assert!(!labels, "leaving folds it back");
         assert_eq!(width, rail_width);
+    }
+
+    #[test]
+    fn the_rail_and_the_open_sidebar_have_the_same_rows() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        youtfast_appearance::theme::install_fonts(&ctx);
+        let mut state = State::default();
+        state.video_tabs.add(Video {
+            title: "A tab".into(),
+            ..Video::from_id("tab00000000".into())
+        });
+        state.library.subscriptions.push(youtfast_core::model::Channel {
+            id: "UCchannel".into(),
+            name: "A channel".into(),
+            avatar: None,
+        });
+        let mut actions = Vec::new();
+        let mut time = 0.0;
+        // The sidebar's buttons once it has settled folded or open.
+        let mut rows = |collapsed: bool| {
+            state.settings.sidebar_collapsed = collapsed;
+            let mut labels = Vec::new();
+            for _ in 0..20 {
+                time += 0.1;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(1512.0, 906.0),
+                        )),
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ui| show(ui, &mut state, None, None, &mut actions),
+                );
+                output.textures_delta.clear();
+                let tree = output.platform_output.accesskit_update.expect("tree");
+                let sidebar: egui::Rect = ctx
+                    .data(|data| data.get_temp(egui::Id::unique("sidebar-hover")))
+                    .expect("the sidebar's rect");
+                labels = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| {
+                        node.role() == egui::accesskit::Role::Button
+                            && node.bounds().is_some_and(|bounds| {
+                                sidebar.contains(egui::pos2(bounds.x0 as f32, bounds.y0 as f32))
+                                    && bounds.y0 > 60.0
+                            })
+                    })
+                    .filter_map(|(_, node)| node.label().map(str::to_owned))
+                    .collect::<Vec<_>>();
+                labels.sort();
+            }
+            labels
+        };
+        let rail = rows(true);
+        let open = rows(false);
+        assert!(
+            ["A tab", "New tab", "A channel"]
+                .iter()
+                .all(|label| rail.iter().any(|row| row == label)),
+            "{rail:?}"
+        );
+        let rows_only = |labels: &[String]| {
+            labels
+                .iter()
+                .filter(|label| label.as_str() != "Close tab")
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(rows_only(&rail), rows_only(&open));
     }
 
     #[test]

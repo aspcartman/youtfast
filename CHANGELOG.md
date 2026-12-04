@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Sidebar folds smoothly**: the rail and the open sidebar are now the same rows; folding shrinks each label and section heading away while the icons and avatars grow a little and stay in place, instead of swapping one layout for another halfway. Video tabs keep their rows on the rail too, and New tab is a row at the end of the Tabs section.
 - **Resizable sidebar**: drag the open sidebar's right edge to make it wider or narrower (180 to 480 points); the width is remembered, and the collapsed rail unfolds to it on hover.
 - **Drag to reorder video tabs**: drag a tab in the sidebar's Tabs section to another place; a line marks where it will land, and the new order is remembered with the tabs.
 - **Sidebar scrollbar** floats over the rows instead of reserving a gutter, giving tab titles and channel names that width back.

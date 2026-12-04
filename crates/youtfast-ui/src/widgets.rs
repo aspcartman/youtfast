@@ -10,8 +10,8 @@ mod video;
 
 pub use controls::{
     ButtonStyle, SearchField, TextInputConfig, button, chip, icon_button, icon_text_button,
-    label_pill, nav_item, paint_switch, search_field, search_field_with_submit, segmented_control,
-    status_pill, subscribe, text_input, toggle_chip,
+    Fold, Mark, label_pill, paint_switch, search_field, search_field_with_submit, segmented_control,
+    sidebar_heading, sidebar_row, status_pill, subscribe, text_input, toggle_chip,
 };
 pub use playlist::{playlist_card, playlist_card_height, playlist_row};
 pub use rich_text::{rich_text, spans_truncated};
@@ -31,7 +31,7 @@ use egui::{Color32, CornerRadius, CursorIcon, Rect, Response, Sense, Stroke, Ui,
 
 use youtfast_app::{Action, State};
 use youtfast_appearance::theme::{self, Palette, RADIUS};
-use youtfast_core::model::{Channel, Fetch};
+use youtfast_core::model::Fetch;
 use youtfast_core::util;
 
 /// YouTube's membership gold, fixed so it stays gold on the dark overlay in
@@ -332,72 +332,6 @@ pub fn avatar(ui: &Ui, palette: &Palette, url: Option<&str>, name: &str, rect: R
             );
         }
     }
-}
-
-/// A channel in the sidebar: its round avatar and its name on one line.
-/// `selected` marks the channel whose page is open.
-pub fn channel_item(ui: &mut Ui, palette: &Palette, channel: &Channel, selected: bool) -> Response {
-    let size = 24.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    row_fill(ui, palette, rect, &response, selected);
-    let picture = Rect::from_min_size(
-        pos2(rect.left() + 10.0, rect.center().y - size / 2.0),
-        vec2(size, size),
-    );
-    avatar(
-        ui,
-        palette,
-        channel.avatar.as_deref(),
-        &channel.name,
-        picture,
-    );
-    let mut job = LayoutJob::default();
-    job.append(
-        &channel.name,
-        0.0,
-        egui::TextFormat::simple(theme::regular(14.0), palette.text),
-    );
-    job.wrap.max_width = (rect.right() - picture.right() - 20.0).max(10.0);
-    job.wrap.max_rows = 1;
-    job.wrap.overflow_character = Some('…');
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(
-        pos2(
-            picture.right() + 12.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
-        galley,
-        palette.text,
-    );
-    response
-}
-
-/// A channel in the collapsed sidebar: only its round avatar, centred.
-pub fn channel_avatar(
-    ui: &mut Ui,
-    palette: &Palette,
-    channel: &Channel,
-    selected: bool,
-) -> Response {
-    let size = 28.0;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), size + 10.0), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    row_fill(ui, palette, rect, &response, selected);
-    let picture = Rect::from_center_size(rect.center(), vec2(size, size));
-    avatar(
-        ui,
-        palette,
-        channel.avatar.as_deref(),
-        &channel.name,
-        picture,
-    );
-    response
 }
 
 /// The fill behind a row or card: `surface_active` when selected (the
