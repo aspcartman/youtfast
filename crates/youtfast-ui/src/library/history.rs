@@ -1,12 +1,12 @@
-//! The watch History page: day-grouped rows, search, local removal, and sync controls.
+//! The watch History page: day-grouped grids of cards, search, local removal, and sync controls.
 
-use egui::{CornerRadius, RichText, Sense, Stroke, Ui, vec2};
+use egui::{RichText, Ui, vec2};
 use youtfast_i18n::{format as trf, gettext as tr};
 
 use super::{controls, filtered_empty_state, toolbar_summary};
 use crate::{results, widgets};
 use youtfast_app::{Action, State};
-use youtfast_appearance::theme::{self, RADIUS};
+use youtfast_appearance::theme;
 use youtfast_core::model::{Listing, Source};
 use youtfast_core::util;
 
@@ -111,61 +111,64 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             return;
         }
         let now = util::now();
-        // Rows are one height, so each day's run is drawn only where it shows.
+        // Each day's videos as a grid of cards, like the other pages; the
+        // cards are one height, so only the rows that show are drawn.
         let show_remove = source != Some(Source::Account) || state.merged_history();
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
+                let gap = 16.0;
+                let (columns, width) =
+                    widgets::grid_columns(ui.available_width(), super::CARD_WIDTH, gap, 5);
+                let card_height = widgets::video_card_height(ui, width);
                 for (run_idx, run) in cache.runs.iter().enumerate() {
                     if run_idx > 0 {
-                        ui.add_space(12.0);
+                        ui.add_space(8.0);
                     }
-                    egui::Frame::new()
-                        .fill(palette.panel)
-                        .corner_radius(CornerRadius::same(RADIUS + 4))
-                        .stroke(Stroke::new(1.0, palette.outline))
-                        .inner_margin(egui::Margin::symmetric(12, 10))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            if let Some(heading) = &run.heading {
-                                ui.horizontal(|ui| {
-                                    let (pip, _) =
-                                        ui.allocate_exact_size(vec2(3.5, 16.0), Sense::hover());
-                                    ui.painter().rect_filled(
-                                        pip,
-                                        CornerRadius::same(2),
-                                        palette.accent,
-                                    );
-                                    ui.label(
-                                        RichText::new(heading)
-                                            .font(theme::bold(16.0))
-                                            .color(palette.text),
-                                    );
-                                    ui.label(
-                                        RichText::new(util::thousands(
-                                            (run.end - run.start) as u64,
-                                        ))
-                                        .font(theme::regular(13.0))
-                                        .color(palette.secondary),
-                                    );
-                                });
-                                ui.add_space(8.0);
-                            }
-                            let selected = (state.cursor_moved
-                                && (run.start..run.end).contains(&state.cursor))
-                            .then(|| state.cursor - run.start);
-                            results::virtual_rows(
-                                ui,
-                                HISTORY_ROW,
-                                run.end - run.start,
-                                selected,
-                                |ui, row| {
-                                    let index = run.start + row;
-                                    let row = state.history_row(&cache.entries[index]);
-                                    history_row(ui, state, &row, index, show_remove, now, actions);
-                                },
+                    if let Some(heading) = &run.heading {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(heading)
+                                    .font(theme::bold(18.0))
+                                    .color(palette.text),
+                            );
+                            ui.label(
+                                RichText::new(util::thousands((run.end - run.start) as u64))
+                                    .font(theme::regular(14.0))
+                                    .color(palette.secondary),
                             );
                         });
+                        ui.add_space(8.0);
+                    }
+                    let selected = (state.cursor_moved
+                        && (run.start..run.end).contains(&state.cursor))
+                    .then(|| (state.cursor - run.start) / columns);
+                    results::virtual_rows(
+                        ui,
+                        card_height + gap,
+                        (run.end - run.start).div_ceil(columns),
+                        selected,
+                        |ui, row| {
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                let start = run.start + row * columns;
+                                for index in start..(start + columns).min(run.end) {
+                                    let row = state.history_row(&cache.entries[index]);
+                                    history_card(
+                                        ui,
+                                        state,
+                                        &row,
+                                        index,
+                                        show_remove,
+                                        width,
+                                        now,
+                                        actions,
+                                    );
+                                }
+                            });
+                            ui.add_space(gap);
+                        },
+                    );
                 }
                 if account {
                     ui.add_space(12.0);
@@ -181,17 +184,17 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
     });
 }
 
-/// A history row's height.
-const HISTORY_ROW: f32 = 106.0;
-
-/// One History row: the video, how long ago it was watched here, and the
-/// button that forgets it.
-fn history_row(
+/// One History card: the video, with when it was watched here and where
+/// it was left after its meta line, and a button over the thumbnail's corner that
+/// forgets it, shown while the card is under the pointer.
+#[allow(clippy::too_many_arguments)]
+fn history_card(
     ui: &mut Ui,
     state: &State,
     row: &youtfast_logic::history::Row<'_>,
     index: usize,
     controls: bool,
+    width: f32,
     now: i64,
     actions: &mut Vec<Action>,
 ) {
@@ -222,45 +225,45 @@ fn history_row(
         .or_else(|| widgets::watched(&state.library, video));
     let selected = state.is_cursor(index);
     ui.push_id(&video.id, |ui| {
-        ui.horizontal(|ui| {
-            // Reserve the same trailing control space for every merged row.
-            let reserve = if controls {
-                32.0 + ui.spacing().item_spacing.x
-            } else {
-                0.0
-            };
-            let width = (ui.available_width() - reserve).max(0.0);
-            ui.allocate_ui_with_layout(
-                vec2(width, HISTORY_ROW),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    let response = widgets::video_row(
-                        ui,
-                        state,
-                        video,
-                        note.as_deref(),
-                        fraction,
-                        selected,
-                        locale,
-                    );
-                    widgets::video_interactions(ui, &response, state, video, actions);
-                },
-            );
-            if row.device.is_some() {
-                if widgets::icon_button(
-                    ui,
-                    youtfast_appearance::icons::Icon::Close,
-                    16.0,
-                    tr(locale, "Remove from this device's history").as_ref(),
-                )
-                .clicked()
-                {
-                    actions.push(Action::RemoveHistory(video.id.clone()));
-                }
-            } else if controls {
-                ui.allocate_space(vec2(32.0, 32.0));
-            }
-        });
+        let response = widgets::video_card_noted(
+            ui,
+            state,
+            video,
+            note.as_deref(),
+            fraction,
+            selected,
+            width,
+            locale,
+        );
+        if selected && state.cursor_moved {
+            response.clone().scroll_to_me(None);
+        }
+        widgets::video_interactions(ui, &response, state, video, actions);
+        if !(controls && row.device.is_some()) {
+            return;
+        }
+        let card = response.rect;
+        let button =
+            egui::Rect::from_min_size(card.right_top() + vec2(-46.0, 12.0), vec2(32.0, 32.0));
+        let shown = ui.ctx().animate_bool(
+            response.id.with("remove-shown"),
+            ui.rect_contains_pointer(card),
+        );
+        // A child that takes no room in the row, drawn over the card.
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(button));
+        over.multiply_opacity(shown);
+        over.painter()
+            .circle_filled(button.center(), 16.0, state.palette.overlay);
+        let removed = widgets::icon_button(
+            &mut over,
+            youtfast_appearance::icons::Icon::Close,
+            16.0,
+            tr(locale, "Remove from this device's history").as_ref(),
+        )
+        .clicked();
+        if removed {
+            actions.push(Action::RemoveHistory(video.id.clone()));
+        }
     });
 }
 
@@ -408,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn history_remove_buttons_stay_aligned_and_inside_the_page() {
+    fn history_remove_buttons_stay_on_their_cards_inside_the_page() {
         use youtfast_storage::library::Watched;
         for width in [480.0, 960.0, 1280.0] {
             let ctx = egui::Context::default();
@@ -424,7 +427,7 @@ mod tests {
                 .collect();
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 900.0))),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 2400.0))),
                     ..Default::default()
                 },
                 |ui| history(ui, &state, &mut Vec::new()),
@@ -439,8 +442,7 @@ mod tests {
                 .collect();
             assert_eq!(buttons.len(), 5);
             for button in &buttons {
-                assert!((button.x0 - buttons[0].x0).abs() < 0.1, "{buttons:?}");
-                assert!(button.x1 <= f64::from(width), "{button:?}");
+                assert!(button.x1 <= f64::from(width), "{button:?} {buttons:?}");
                 assert_eq!(button.width(), 32.0);
             }
         }

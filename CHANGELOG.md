@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **History is a grid of cards** like Home and Subscriptions, still grouped under day headings; each card keeps when it was watched and where it was left, and the remove button appears over a card's corner while the pointer is on it.
 - **Video tabs show their thumbnails**: each tab in the sidebar starts with its video's thumbnail (the DeArrow one when enabled) instead of a play icon, on the rail as well as open.
 - **Sidebar folds smoothly**: the rail and the open sidebar are now the same rows; folding shrinks each label and section heading away while the icons and avatars grow a little and stay in place, instead of swapping one layout for another halfway. Video tabs keep their rows on the rail too, and New tab is a row at the end of the Tabs section.
 - **Resizable sidebar**: drag the open sidebar's right edge to make it wider or narrower (180 to 480 points); the width is remembered, and the collapsed rail unfolds to it on hover.
