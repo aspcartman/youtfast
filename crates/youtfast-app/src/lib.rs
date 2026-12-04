@@ -21,7 +21,7 @@ use youtfast_core::util;
 use youtfast_desktop::instance::{self, Queue as RemoteQueue};
 use youtfast_logic::alerts;
 use youtfast_logic::warm_pool::{SlotKind, WarmPool};
-use youtfast_mpv::{self as mpv, GetProcAddress, Mpv, NativeDisplay, VideoSurface};
+use youtfast_mpv::{self as mpv, Gpu, Mpv, NativeDisplay, VideoSurface};
 use youtfast_storage::account;
 use youtfast_storage::library::{Account, DevicePlaylist, Import, Library};
 use youtfast_storage::paths::Dirs;
@@ -1345,8 +1345,9 @@ pub struct App {
     /// Monotonic epoch for warm-slot LRU and idle-TTL timing.
     started_at: Instant,
     /// OpenGL loader & native display handle saved for lazily creating warm slots.
-    gl_proc_address: Option<GetProcAddress>,
-    native_display: NativeDisplay,
+    /// What video surfaces draw with; `None` when the window has neither
+    /// OpenGL nor Metal.
+    gpu: Option<Gpu>,
     playback_request: Option<watch::PlaybackRequest>,
     /// In-memory direct stream URLs for the active video, moved into its tab
     /// snapshot when switching away.
@@ -1494,8 +1495,7 @@ impl App {
             ..State::default()
         };
         state.refresh_sync_addresses();
-        let gl_proc_address = cc.get_proc_address.clone();
-        let native_display = native_display(cc);
+        let gpu = gpu(cc);
         let (player, surface) = match Mpv::new(
             ctx,
             state.settings.quality.limit(),
@@ -1507,14 +1507,9 @@ impl App {
                 if let Err(error) = player.set_buffer_limits(ahead, back) {
                     log::warn!("could not apply playback buffer limits: {error}");
                 }
-                let surface = gl_proc_address.clone().map(|get_proc_address| {
-                    VideoSurface::new(
-                        player.handle(),
-                        get_proc_address,
-                        native_display,
-                        ctx.clone(),
-                    )
-                });
+                let surface = gpu
+                    .clone()
+                    .map(|gpu| VideoSurface::new(player.handle(), gpu, ctx.clone()));
                 if surface.is_none() {
                     state.player_error = Some("This window has no OpenGL context for video".into());
                 }
@@ -1535,8 +1530,7 @@ impl App {
             warm_pool: WarmPool::new(watch::MAX_WARM_SLOTS),
             playback_browser: None,
             started_at: Instant::now(),
-            gl_proc_address,
-            native_display,
+            gpu,
             surface,
             generation: 0,
             cast_worker: None,
@@ -2827,7 +2821,7 @@ impl eframe::App for App {
             .save_final(&self.state.library, &self.state.settings, &self.dirs);
         // The renderer goes first, with the GL context current, and mpv
         // after it, as libmpv requires.
-        if let (Some(surface), Some(gl)) = (self.surface.take(), gl) {
+        if let Some(surface) = self.surface.take() {
             surface.destroy(gl);
         }
         self.player = None;
@@ -2851,6 +2845,19 @@ fn focus(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+}
+
+/// What video surfaces draw with: Metal through wgpu on macOS, eframe's
+/// OpenGL context elsewhere.
+fn gpu(cc: &eframe::CreationContext<'_>) -> Option<Gpu> {
+    #[cfg(target_os = "macos")]
+    if let Some(state) = &cc.wgpu_render_state {
+        return Some(Gpu::Metal(state.clone()));
+    }
+    cc.get_proc_address.clone().map(|get_proc_address| Gpu::Gl {
+        get_proc_address,
+        display: native_display(cc),
+    })
 }
 
 /// The display mpv needs to share hardware-decoded frames with OpenGL.

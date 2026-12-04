@@ -81,7 +81,12 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([480.0, 360.0])
             .with_icon(app_icon(128)),
-        // The video is drawn by libmpv's OpenGL renderer, so OpenGL it is.
+        // macOS draws with wgpu on Metal; libmpv's OpenGL picture reaches it
+        // through an IOSurface. Elsewhere egui_glow blits libmpv's
+        // framebuffer, so OpenGL it is.
+        #[cfg(target_os = "macos")]
+        renderer: eframe::Renderer::Wgpu,
+        #[cfg(not(target_os = "macos"))]
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

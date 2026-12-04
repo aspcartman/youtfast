@@ -16,5 +16,12 @@ egui.workspace = true
 log.workspace = true
 serde_json.workspace = true
 
+# The window draws with wgpu on Metal on macOS (src/render/metal.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+eframe = { workspace = true, features = ["wgpu"] }
+objc2-core-foundation.workspace = true
+objc2-io-surface.workspace = true
+objc2-metal.workspace = true
+
 [lints]
 workspace = true
