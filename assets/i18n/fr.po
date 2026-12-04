@@ -2376,3 +2376,6 @@ msgstr "Réessayez pour vérifier la connexion."
 
 msgid "Checking whether YouTube requests can resume…"
 msgstr "Vérification de la reprise possible des requêtes à YouTube…"
+
+msgid "Tabs"
+msgstr "Onglets"

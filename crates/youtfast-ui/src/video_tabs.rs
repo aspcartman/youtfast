@@ -1,52 +1,66 @@
-//! Browser-style video tabs, available while browsing as well as watching.
-use egui::{CornerRadius, CursorIcon, Frame, Margin, Rect, Sense, Stroke, pos2, vec2};
+//! Video tabs, listed in the sidebar while browsing as well as watching.
+use egui::{CornerRadius, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 
 use super::*;
 
-pub(super) fn show(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
+/// The sidebar's Tabs section, between the views and the channels: a
+/// heading with the new-tab button, then one row per open video. Collapsed,
+/// the rail shows a play icon per tab (named on hover) and the plus.
+pub(super) fn sidebar_section(
+    ui: &mut egui::Ui,
+    state: &State,
+    collapsed: bool,
+    actions: &mut Vec<Action>,
+) {
     if state.video_tabs.videos().next().is_none() {
         return;
     }
     let palette = &state.palette;
-    let spec = state.applied_interface_style.spec();
-    let tab_fill = if spec.hairline_dividers && !spec.floating_chrome {
-        palette.window
-    } else {
-        palette.panel
-    };
-    let response = egui::Panel::top("video-tabs")
-        .exact_size(spec.tab_bar_height)
-        .resizable(false)
-        .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(tab_fill)
-                .inner_margin(Margin::symmetric(16, 3)),
-        )
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            egui::ScrollArea::horizontal()
-                .id_salt("video-tabs-scroll")
-                .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        for video in state.video_tabs.videos() {
-                            ui.push_id(&video.id, |ui| {
-                                let selected = state.view == View::Watch
-                                    && state.video_tabs.active() == Some(video.id.as_str());
-                                video_tab(ui, state, video, selected, actions);
-                            });
-                        }
-                        new_tab_button(ui, state.settings.language, actions);
-                    });
-                });
+    let locale = state.settings.language;
+    ui.add_space(16.0);
+    if !collapsed {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.label(
+                egui::RichText::new(tr(locale, "Tabs").as_ref())
+                    .font(theme::semibold(14.0))
+                    .color(palette.secondary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                new_tab_button(ui, locale, actions);
+            });
         });
-    if spec.hairline_dividers {
-        let rect = response.response.rect;
-        ui.painter().hline(
-            rect.left()..=rect.right(),
-            rect.bottom() - 0.5,
-            Stroke::new(1.0, widgets::hairline_color(palette)),
-        );
+        ui.add_space(4.0);
+    }
+    for video in state.video_tabs.videos() {
+        ui.push_id(&video.id, |ui| {
+            let selected =
+                state.view == View::Watch && state.video_tabs.active() == Some(video.id.as_str());
+            if collapsed {
+                let response = widgets::nav_item(
+                    ui,
+                    palette,
+                    Icon::Play,
+                    state.display_title(video),
+                    None,
+                    selected,
+                    true,
+                );
+                if response.middle_clicked() {
+                    actions.push(Action::CloseVideoTab(video.id.clone()));
+                } else if response.clicked() {
+                    actions.push(Action::SelectVideoTab(video.id.clone()));
+                }
+            } else {
+                video_tab(ui, state, video, selected, actions);
+            }
+        });
+    }
+    if collapsed {
+        let label = tr(locale, "New tab");
+        if widgets::nav_item(ui, palette, Icon::Plus, &label, None, false, true).clicked() {
+            actions.push(Action::NewVideoTab);
+        }
     }
 }
 
@@ -76,8 +90,8 @@ fn video_tab(
         title.to_owned()
     };
     let spec = state.applied_interface_style.spec();
-    let tab_height = (spec.tab_bar_height - 8.0).clamp(24.0, 30.0);
-    let tab_size = vec2(204.0, tab_height);
+    // A full-width sidebar row, as tall as a channel row.
+    let tab_size = vec2(ui.available_width(), 36.0);
     let (rect, response) = ui.allocate_exact_size(tab_size, Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, true, selected, title)
@@ -285,7 +299,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ui| show(ui, &state, &mut actions),
+                |ui| sidebar_section(ui, &state, false, &mut actions),
             );
             output.textures_delta.clear();
             (output.platform_output.accesskit_update, actions)
