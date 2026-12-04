@@ -16,7 +16,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, size: f32, hint: &str) -> Response {
     let edge = (size + 12.0).max(32.0);
     let (rect, response) = ui.allocate_exact_size(vec2(edge, edge), Sense::click());
     response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), hint));
     if response.has_focus() {
         ui.painter().circle_stroke(
             rect.center(),
@@ -91,7 +91,7 @@ pub fn icon_text_button(
     let width = (icon_width + gap + galley.size().x + 2.0 * padding).max(height);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
     });
     if !ui.is_rect_visible(rect) {
         return response;
@@ -225,7 +225,7 @@ pub fn nav_item(
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     let hovered = response.hovered();
     if hovered {
@@ -329,7 +329,7 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str, on: bool) -> Response {
     let size = vec2(galley.size().x + 28.0, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label)
     });
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -392,7 +392,7 @@ pub fn toggle_chip(ui: &mut Ui, palette: &Palette, label: &str, on: bool) -> Res
     let size = vec2(galley.size().x + 26.0 + dot_space, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label)
     });
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -545,7 +545,7 @@ pub fn segmented_control(
         let response = ui.interact(seg_rect, id.with(index), Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 ui.is_enabled(),
                 index == selected,
                 labels[index],
@@ -644,7 +644,7 @@ pub fn text_input(
         .password(config.password)
         .frame(egui::Frame::NONE)
         .hint_text(egui::RichText::new(config.hint).color(palette.secondary))
-        .vertical_align(egui::Align::Center)
+        .align(egui::Align2::LEFT_CENTER)
         .desired_width(inner.width());
     if config.monospace {
         edit = edit.font(egui::TextStyle::Monospace);
@@ -670,7 +670,7 @@ pub fn status_pill(ui: &mut Ui, label: &str, tint: Color32) {
     let width = galley.size().x + horizontal_padding;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), label));
     let radius = CornerRadius::same(11);
     let painter = ui.painter();
     painter.rect_filled(rect, radius, tint.gamma_multiply(0.16));
@@ -708,7 +708,7 @@ pub fn label_pill(ui: &mut Ui, palette: &Palette, label: &str, tint: Color32) ->
     let size = galley.size() + vec2(14.0, 5.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label));
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), label));
     let radius = CornerRadius::same(RADIUS_SMALL + 1);
     let painter = ui.painter();
     painter.rect_filled(rect, radius, fill);
@@ -822,7 +822,7 @@ pub fn search_field_with_submit(
             .frame(egui::Frame::NONE)
             .hint_text(egui::RichText::new(hint).color(palette.secondary))
             .font(theme::regular(14.0))
-            .vertical_align(egui::Align::Center)
+            .align(egui::Align2::LEFT_CENTER)
             .desired_width(field_rect.width()),
     );
     let search_center = pos2(rect.left() + 20.0, rect.center().y);
@@ -830,7 +830,7 @@ pub fn search_field_with_submit(
         let button = Rect::from_center_size(search_center, vec2(28.0, 28.0));
         let submit = ui.interact(button, id.with("submit"), Sense::click());
         submit.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
         });
         paint_search_button(ui, palette, &submit, Icon::Search, 16.0);
         submit.clicked()
@@ -846,7 +846,7 @@ pub fn search_field_with_submit(
         let clear_response = ui.interact(button, id.with("clear"), Sense::click());
         clear_response.widget_info(|| {
             egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 ui.is_enabled(),
                 format!("{}: {hint}", tr(locale, "Clear")),
             )
@@ -939,7 +939,7 @@ mod tests {
                 &mut query,
                 "Pesquisar",
                 Locale::PortugueseBrazil,
-                SearchField::new(Id::new("search"), 240.0),
+                SearchField::new(Id::unique("search"), 240.0),
             );
         });
         output.textures_delta.clear();
@@ -968,7 +968,7 @@ mod tests {
         theme::install_fonts(&ctx);
         let locale = Locale::PortugueseBrazil;
         let label = tr(locale, "Search (Enter)");
-        let id = Id::new("embedded search");
+        let id = Id::unique("embedded search");
         let mut query = "texto".to_owned();
         let mut draw = |events| {
             let mut result = (pos2(0.0, 0.0), false);
@@ -1111,7 +1111,7 @@ mod tests {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 ui.horizontal(|ui| {
                     ui.add_space(space);
-                    segmented_control(ui, &palette, Id::new("segments"), &["5 min", "15 min"], 1);
+                    segmented_control(ui, &palette, Id::unique("segments"), &["5 min", "15 min"], 1);
                 });
             });
             output.textures_delta.clear();

@@ -22,7 +22,7 @@ pub fn show(ctx: &egui::Context, state: &mut State, actions: &mut Vec<Action>) {
     const PICKER_HEIGHT: f32 = 620.0;
     let height = (ctx.content_rect().height() - 100.0).max(120.0);
     egui::Window::new(tr(locale, "Cast to TV"))
-        .id(egui::Id::new("cast-to-tv"))
+        .id(egui::Id::unique("cast-to-tv"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -293,7 +293,7 @@ fn body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                         &palette,
                         &mut cast.address,
                         widgets::TextInputConfig {
-                            id: egui::Id::new("cast-ip-input"),
+                            id: egui::Id::unique("cast-ip-input"),
                             width: 180.0,
                             hint: "192.168.1.10",
                             password: false,
@@ -334,7 +334,7 @@ fn body(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
                         &palette,
                         &mut cast.code,
                         widgets::TextInputConfig {
-                            id: egui::Id::new("cast-code-input"),
+                            id: egui::Id::unique("cast-code-input"),
                             width: 180.0,
                             hint: "123 456 789 012",
                             password: false,
@@ -405,11 +405,11 @@ mod tests {
         actions: &mut Vec<Action>,
     ) -> Vec<(String, egui::Pos2)> {
         if !ctx.data(|d| {
-            d.get_temp::<bool>(egui::Id::new("cast-test-fonts"))
+            d.get_temp::<bool>(egui::Id::unique("cast-test-fonts"))
                 .unwrap_or(false)
         }) {
             youtfast_appearance::theme::install_fonts(ctx);
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("cast-test-fonts"), true));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("cast-test-fonts"), true));
         }
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -650,7 +650,7 @@ mod tests {
             };
             // The dialog's own rect is the visible region: a label below it
             // is behind the scroll, which is what the reported dialog did.
-            let rect = ctx.memory(|memory| memory.area_rect(egui::Id::new("cast-to-tv")));
+            let rect = ctx.memory(|memory| memory.area_rect(egui::Id::unique("cast-to-tv")));
             assert!(
                 rect.is_some_and(|rect| at.y + 10.0 < rect.bottom() - 24.0 && at.y > rect.top()),
                 "the TV-code section is clipped behind the scroll for {locale:?}"

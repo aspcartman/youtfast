@@ -111,7 +111,7 @@ fn subscription_toolbar(
             tr(locale, "Filter channels").as_ref(),
             locale,
             widgets::SearchField::new(
-                egui::Id::new("subscriptions search"),
+                egui::Id::unique("subscriptions search"),
                 260.0_f32.min(ui.available_width()),
             ),
         );
@@ -669,7 +669,7 @@ fn paint_card_preview_strip(
     let strip_resp = ui.interact(strip_rect, card_id.with("preview"), Sense::click());
     let accessible_label = widgets::video_accessible_label(state, video, locale);
     strip_resp.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &accessible_label)
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), &accessible_label)
     });
     if strip_resp.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);

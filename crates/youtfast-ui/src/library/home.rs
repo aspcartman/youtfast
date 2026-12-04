@@ -315,7 +315,7 @@ fn recommendation_controls(ui: &mut Ui, state: &State, actions: &mut Vec<Action>
     let saved = &state.settings.recommendations;
     let defaults = Recommendations::default();
 
-    let panel_id = egui::Id::new("local recommendation settings panel");
+    let panel_id = egui::Id::unique("local recommendation settings panel");
     let mut panel = ui
         .ctx()
         .data(|data| data.get_temp::<RecommendationPanelState>(panel_id))
@@ -682,7 +682,7 @@ fn recommendation_header_toggle(
     let height = galley.size().y.max(24.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), open, title)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), open, title)
     });
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -727,7 +727,7 @@ fn recommendation_subtoggle(
         Sense::click(),
     );
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), open, title)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), open, title)
     });
     if ui.is_enabled() && response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -801,7 +801,7 @@ fn recommendation_switch_row(
         let (rect, response) = ui.allocate_exact_size(vec2(36.0, 20.0), Sense::click());
         let enabled = ui.is_enabled();
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *value, label)
+            egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *value, label)
         });
         if enabled && response.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -950,7 +950,7 @@ fn recommendation_choice<T: Copy + PartialEq>(
             if let Some(chosen) = widgets::segmented_control(
                 ui,
                 palette,
-                egui::Id::new(("recommendation-choice", label)),
+                egui::Id::unique(("recommendation-choice", label)),
                 &refs,
                 selected,
             ) {
@@ -1018,7 +1018,7 @@ fn shorts_shelf(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         return;
     }
 
-    let shelf_id = egui::Id::new("shorts-shelf-state");
+    let shelf_id = egui::Id::unique("shorts-shelf-state");
     let mut shelf = ui
         .ctx()
         .data(|d| d.get_temp::<ShortsShelfState>(shelf_id))
@@ -1113,7 +1113,7 @@ fn shorts_shelf(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                         }
                     });
                 });
-                shelf.offset = output.state.offset.x.clamp(0.0, max_offset);
+                shelf.offset = output.state.clamped_offset().x.clamp(0.0, max_offset);
             }
         });
     ui.ctx().data_mut(|d| d.insert_temp(shelf_id, shelf));

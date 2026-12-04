@@ -44,7 +44,7 @@ use youtfast_storage::settings::SidebarButton;
 
 /// The search field's widget id, so `/` can focus it.
 fn command_line_id() -> egui::Id {
-    egui::Id::new("command-line")
+    egui::Id::unique("command-line")
 }
 
 /// One frame of the views: everything drawn, then a held speed-up released
@@ -381,7 +381,7 @@ fn brand_mark(ui: &mut egui::Ui, palette: &youtfast_appearance::theme::Palette) 
     let pad_x = 4.0;
     let total = vec2(pad_x * 2.0 + badge_d + gap + galley.size().x, 32.0);
     let (rect, response) = ui.allocate_exact_size(total, Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "YouTFast"));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "YouTFast"));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -427,7 +427,7 @@ fn search_submit_button(
     hint: &str,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, hint));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
     if response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -464,7 +464,7 @@ fn suggestions(
     field_rect: egui::Rect,
     actions: &mut Vec<Action>,
 ) {
-    let id = egui::Id::new("search-suggestions");
+    let id = egui::Id::unique("search-suggestions");
     // A click on a row takes the focus from the field first; the list stays
     // for that frame while the pointer is over it.
     let hovered_last = ui
@@ -569,7 +569,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     let spec = state.applied_interface_style.spec();
     let width = if spec.sidebar_animate {
         let collapsed_t = ui.ctx().animate_bool_with_easing(
-            egui::Id::new("sidebar-collapsed-t"),
+            egui::Id::unique("sidebar-collapsed-t"),
             collapsed,
             egui::emath::easing::cubic_out,
         );
@@ -794,7 +794,7 @@ fn notice_toast(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
 
     let reveal = ctx.animate_bool_with_easing(
-        egui::Id::new("notice-visible"),
+        egui::Id::unique("notice-visible"),
         state.notice.is_some(),
         egui::emath::easing::cubic_out,
     );
@@ -809,7 +809,7 @@ fn notice_toast(ctx: &egui::Context, state: &State, actions: &mut Vec<Action>) {
     } else {
         (Icon::Info, palette.secondary, palette.outline)
     };
-    egui::Area::new(egui::Id::new("notice"))
+    egui::Area::new(egui::Id::unique("notice"))
         .order(egui::Order::Foreground)
         .anchor(
             egui::Align2::RIGHT_BOTTOM,
@@ -1013,7 +1013,7 @@ fn keys_overlay(ctx: &egui::Context, state: &mut State) {
 
     let palette = state.palette;
     let mut close = false;
-    let id = egui::Id::new("keys");
+    let id = egui::Id::unique("keys");
     // The area's first sizing pass otherwise caps the modal at egui's
     // default height, so the list below would scroll despite the room.
     let height = (ctx.content_rect().height() - 64.0).clamp(240.0, 720.0);
@@ -1321,7 +1321,7 @@ mod tests {
         let general = text_x("General").expect("the general column is named");
         let player = text_x("Player").expect("the player column is named");
         let rect = ctx
-            .memory(|memory| memory.area_rect(egui::Id::new("keys")))
+            .memory(|memory| memory.area_rect(egui::Id::unique("keys")))
             .expect("the modal has an area");
         let right = output
             .shapes
@@ -1391,7 +1391,7 @@ mod tests {
                 );
                 output.textures_delta.clear();
             }
-            ctx.memory(|memory| memory.area_rect(egui::Id::new("keys")))
+            ctx.memory(|memory| memory.area_rect(egui::Id::unique("keys")))
                 .expect("the modal has an area")
         };
 

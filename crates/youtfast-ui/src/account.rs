@@ -6,7 +6,7 @@
 //! file, and what works without an account.
 
 use egui::{
-    Align, Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit,
+    Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit,
     Ui, pos2, vec2,
 };
 
@@ -148,7 +148,7 @@ fn account_row(ui: &mut Ui, state: &State, account: &Account, actions: &mut Vec<
                             palette,
                             &mut name,
                             &tr(locale, "Account name"),
-                            egui::Id::new("rename account"),
+                            egui::Id::unique("rename account"),
                             180.0_f32.min(ui.available_width()),
                         );
                         let escape = ui.input(|input| input.key_pressed(egui::Key::Escape));
@@ -424,7 +424,7 @@ fn browser_sign_in(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                             palette,
                             &mut name,
                             &tr(locale, "Name (optional)"),
-                            egui::Id::new("account name"),
+                            egui::Id::unique("account name"),
                             NAME_WIDTH.min(ui.available_width()),
                         );
                         if field.changed() {
@@ -608,7 +608,7 @@ fn advanced(ui: &mut Ui, state: &State, style: widgets::ButtonStyle, actions: &m
             palette,
             &mut profile,
             &tr(locale, "Profile folder"),
-            egui::Id::new("account profile"),
+            egui::Id::unique("account profile"),
             160.0,
         );
         if field.changed() {
@@ -707,7 +707,7 @@ fn field(
             .desired_width(width)
             .hint_text(RichText::new(hint).color(palette.dim))
             .font(theme::regular(14.0))
-            .vertical_align(Align::Center)
+            .align(egui::Align2::LEFT_CENTER)
             .frame(
                 Frame::new()
                     .fill(fill)
@@ -834,7 +834,7 @@ mod tests {
             renaming: Some((1, account.name.clone())),
             ..State::default()
         };
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("rename account")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("rename account")));
         let frame = |state: &mut State, events| {
             let mut actions = Vec::new();
             let mut output = ctx.run_ui(
@@ -871,7 +871,7 @@ mod tests {
         );
 
         state.renaming = Some((1, "discard me".into()));
-        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("rename account")));
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("rename account")));
         frame(&mut state, vec![]);
         assert_eq!(
             frame(&mut state, vec![key(egui::Key::Escape)]),

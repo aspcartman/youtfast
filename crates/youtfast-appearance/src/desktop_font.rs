@@ -667,7 +667,7 @@ mod tests {
         };
         face.apply(&mut fonts);
         for (position, weight) in Weight::ALL.iter().enumerate() {
-            assert_eq!(fonts.font_data[weight.name()].font[4], position as u8 + 1);
+            assert_eq!((*fonts.font_data[weight.name()].font).as_ref()[4], position as u8 + 1);
         }
         let mut after: Vec<_> = fonts.font_data.keys().cloned().collect();
         let mut before = before;
