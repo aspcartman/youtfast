@@ -661,7 +661,9 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
     } else {
         Frame::new()
             .fill(palette.panel)
-            .inner_margin(Margin::symmetric(12, 8))
+            // No side margin: the rows inset their own fill, and the
+            // scrollbar floats at the panel's edge.
+            .inner_margin(Margin::symmetric(0, 8))
     };
     // The scroll offset the rail and the overlay share: each draws in its own
     // scroll area, and the one shown takes it over when they swap.
@@ -725,7 +727,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 .fill(palette.panel)
                 .stroke(Stroke::new(1.0, widgets::hairline_color(palette)))
                 .corner_radius(CornerRadius::same(spec.sidebar_radius))
-                .inner_margin(Margin::symmetric(10, 10))
+                .inner_margin(Margin::symmetric(0, 10))
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     draw_contents(ui);

@@ -117,7 +117,10 @@ fn video_tab(
     let shown = open * reveal;
     let close = (open > 0.0).then(|| {
         let close_rect =
-            Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(22.0, 22.0));
+            Rect::from_center_size(
+                pos2(rect.right() - widgets::SIDEBAR_INSET - 16.0, rect.center().y),
+                vec2(22.0, 22.0),
+            );
         let close_hint = tr(locale, "Close tab");
         let close_response = ui
             .interact(close_rect, close_id, Sense::click())

@@ -10,7 +10,7 @@ mod video;
 
 pub use controls::{
     ButtonStyle, SearchField, TextInputConfig, button, chip, icon_button, icon_text_button,
-    Fold, Mark, label_pill, paint_switch, search_field, search_field_with_submit, segmented_control,
+    Fold, Mark, SIDEBAR_INSET, label_pill, paint_switch, search_field, search_field_with_submit, segmented_control,
     sidebar_heading, sidebar_row, status_pill, subscribe, text_input, toggle_chip,
 };
 pub use playlist::{playlist_card, playlist_card_height, playlist_row};

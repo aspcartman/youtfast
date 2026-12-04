@@ -219,6 +219,10 @@ pub struct Fold {
     pub rail: f32,
 }
 
+/// How far a sidebar row's fill sits in from the sidebar's sides; the
+/// sidebar itself has no side margin, so its scrollbar is at the edge.
+pub const SIDEBAR_INSET: f32 = 8.0;
+
 impl Fold {
     /// A row's height: a little taller on the rail, where the marks are bigger.
     pub fn row_height(self) -> f32 {
@@ -282,12 +286,13 @@ pub fn sidebar_row(
     let item_radius = CornerRadius::same(spec.ctrl_radius.max(RADIUS));
     let lit = hover.max(on);
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    let fill_rect = rect.shrink2(vec2(SIDEBAR_INSET, 0.0));
     if lit > 0.0 {
         let fill = mix(palette.surface_hover, palette.surface, on);
-        painter.rect_filled(rect, item_radius, fill.gamma_multiply(lit));
+        painter.rect_filled(fill_rect, item_radius, fill.gamma_multiply(lit));
         if spec.nav_accent_pill && on > 0.01 {
             let pill = Rect::from_center_size(
-                pos2(rect.left() + 4.0, rect.center().y),
+                pos2(fill_rect.left() + 4.0, rect.center().y),
                 vec2(3.0, 18.0 * on),
             );
             painter.rect_filled(
@@ -303,9 +308,9 @@ pub fn sidebar_row(
     // The mark: its width on the rail and open, and its centre open; on the
     // rail it sits in the rail's middle.
     let (rail_width, open_width, open_center) = match mark {
-        Mark::Icon(_) => (24.0, 20.0, 22.0),
-        Mark::Avatar(..) => (28.0, 24.0, 22.0),
-        Mark::Thumbnail(_) => (36.0, 32.0, 28.0),
+        Mark::Icon(_) => (24.0, 20.0, SIDEBAR_INSET + 22.0),
+        Mark::Avatar(..) => (28.0, 24.0, SIDEBAR_INSET + 22.0),
+        Mark::Thumbnail(_) => (36.0, 32.0, SIDEBAR_INSET + 28.0),
     };
     let mark_width = egui::lerp(rail_width..=open_width, open);
     let mark_size = match mark {
@@ -341,7 +346,7 @@ pub fn sidebar_row(
     if shown <= 0.0 {
         return response;
     }
-    let mut right = rect.right() - 12.0 - trailing;
+    let mut right = fill_rect.right() - 12.0 - trailing;
     if let Some(count) = count {
         let galley = painter.layout_no_wrap(
             count.to_string(),
@@ -400,7 +405,7 @@ pub fn sidebar_heading(ui: &mut Ui, palette: &Palette, fold: Fold, text: &str) {
         return;
     }
     ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).text(
-        pos2(rect.left() + 12.0, rect.bottom() - 6.0),
+        pos2(rect.left() + SIDEBAR_INSET + 12.0, rect.bottom() - 6.0),
         egui::Align2::LEFT_BOTTOM,
         text,
         theme::semibold(14.0),
