@@ -1952,6 +1952,10 @@ impl App {
                 self.state.settings.sidebar = youtfast_storage::settings::sanitize_sidebar(entries);
                 self.save_settings();
             }
+            Action::SetSidebarWidth(width) => {
+                self.state.settings.sidebar_width = Some(width);
+                self.save_settings();
+            }
             Action::SetPlaybackBuffer(buffer) => {
                 self.state.settings.playback_buffer = buffer;
                 if let Some(player) = &self.player {

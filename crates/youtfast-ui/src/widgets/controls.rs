@@ -209,26 +209,65 @@ pub fn subscribe(
     }
 }
 
-/// A sidebar item, the siblings' way: the icon and the label (bold when
-/// current), a rounded fill when current or hovered, and a count at the
-/// end. `collapsed` draws only the icon, centred, with the count as a dot.
-pub fn nav_item(
+/// How far the sidebar is unfolded: `open` runs from 0 (the rail, marks
+/// only) to 1 (marks and labels), and `rail` is the rail's content width,
+/// the column the marks stay centred in while it unfolds. Every sidebar row
+/// is drawn from it, so folding is one continuous animation.
+#[derive(Clone, Copy, Debug)]
+pub struct Fold {
+    pub open: f32,
+    pub rail: f32,
+}
+
+impl Fold {
+    /// A row's height: a little taller on the rail, where the marks are bigger.
+    pub fn row_height(self) -> f32 {
+        egui::lerp(40.0..=36.0, self.open)
+    }
+}
+
+/// What a sidebar row starts with.
+pub enum Mark<'a> {
+    Icon(Icon),
+    /// A round picture and the name whose initial stands in for it.
+    Avatar(Option<&'a str>, &'a str),
+    /// A video's thumbnail, 16:9 and rounded.
+    Thumbnail(egui::Image<'static>),
+}
+
+/// One sidebar row, the same on the rail and open: a rounded fill when
+/// current or hovered, the mark (bigger on the rail) in a column that
+/// barely moves, then the label (bold when current) and the count fading
+/// in as the sidebar unfolds; folded, the count is a dot on the mark and
+/// the label a tooltip. `trailing` keeps room at the right end for the
+/// caller's own button.
+#[allow(clippy::too_many_arguments)]
+pub fn sidebar_row(
     ui: &mut Ui,
     palette: &Palette,
-    icon: Icon,
+    fold: Fold,
+    mark: Mark<'_>,
     label: &str,
     count: Option<usize>,
     selected: bool,
-    collapsed: bool,
+    trailing: f32,
+    sense: Sense,
 ) -> Response {
-    let height = 40.0;
+    let open = fold.open;
     let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+        ui.allocate_exact_size(vec2(ui.available_width(), fold.row_height()), sense);
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
-    let hovered = response.hovered();
-    if hovered {
+    let response = if open < 0.5 {
+        response.on_hover_text(label)
+    } else {
+        response
+    };
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     // The fill and the label fade with the pointer and with the selection,
@@ -242,16 +281,16 @@ pub fn nav_item(
     let spec = style_spec(ui);
     let item_radius = CornerRadius::same(spec.ctrl_radius.max(RADIUS));
     let lit = hover.max(on);
+    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     if lit > 0.0 {
         let fill = mix(palette.surface_hover, palette.surface, on);
-        ui.painter()
-            .rect_filled(rect, item_radius, fill.gamma_multiply(lit));
+        painter.rect_filled(rect, item_radius, fill.gamma_multiply(lit));
         if spec.nav_accent_pill && on > 0.01 {
             let pill = Rect::from_center_size(
                 pos2(rect.left() + 4.0, rect.center().y),
                 vec2(3.0, 18.0 * on),
             );
-            ui.painter().rect_filled(
+            painter.rect_filled(
                 pill,
                 CornerRadius::same(2),
                 palette.accent.gamma_multiply(on),
@@ -260,62 +299,113 @@ pub fn nav_item(
     }
     focus_outline(ui, &response, item_radius);
     let color = mix(palette.secondary, palette.text, lit);
-    let icon_size = 20.0;
-    let count = count.filter(|count| *count > 0);
-    if collapsed {
-        let icon_rect = Rect::from_center_size(rect.center(), vec2(icon_size, icon_size));
-        icon.image(color, icon_size).paint_at(ui, icon_rect);
-        if count.is_some() {
-            ui.painter()
-                .circle_filled(icon_rect.right_top() + vec2(1.0, 1.0), 4.0, palette.accent);
-        }
-        return response.on_hover_text(label);
-    }
-    let icon_rect = Rect::from_min_size(
-        pos2(rect.left() + 12.0, rect.center().y - icon_size / 2.0),
-        vec2(icon_size, icon_size),
-    );
-    icon.image(color, icon_size).paint_at(ui, icon_rect);
-    let font = if selected {
-        theme::semibold(14.0)
-    } else {
-        theme::medium(14.0)
+
+    // The mark: its width on the rail and open, and its centre open; on the
+    // rail it sits in the rail's middle.
+    let (rail_width, open_width, open_center) = match mark {
+        Mark::Icon(_) => (24.0, 20.0, 22.0),
+        Mark::Avatar(..) => (28.0, 24.0, 22.0),
+        Mark::Thumbnail(_) => (36.0, 32.0, 28.0),
     };
-    let mut right = rect.right() - 12.0;
+    let mark_width = egui::lerp(rail_width..=open_width, open);
+    let mark_size = match mark {
+        Mark::Thumbnail(_) => vec2(mark_width, mark_width * 9.0 / 16.0),
+        _ => vec2(mark_width, mark_width),
+    };
+    let center_x = rect.left() + egui::lerp(fold.rail / 2.0..=open_center, open);
+    let mark_rect = Rect::from_center_size(pos2(center_x, rect.center().y), mark_size);
+    match mark {
+        Mark::Icon(icon) => icon.image(color, mark_width).paint_at(ui, mark_rect),
+        Mark::Avatar(url, name) => super::avatar(ui, palette, url, name, mark_rect),
+        Mark::Thumbnail(image) => {
+            let radius = CornerRadius::same(4);
+            painter.rect_filled(mark_rect, radius, palette.surface);
+            image
+                .fit_to_exact_size(mark_size)
+                .corner_radius(radius)
+                .paint_at(ui, mark_rect);
+        }
+    }
+
+    let count = count.filter(|count| *count > 0);
+    if count.is_some() && open < 1.0 {
+        painter.circle_filled(
+            mark_rect.right_top() + vec2(1.0, 1.0),
+            4.0,
+            palette.accent.gamma_multiply(1.0 - open),
+        );
+    }
+    // The label and the count come in over the second part of the unfold,
+    // once there is room for them.
+    let shown = ((open - 0.25) / 0.75).clamp(0.0, 1.0);
+    if shown <= 0.0 {
+        return response;
+    }
+    let mut right = rect.right() - 12.0 - trailing;
     if let Some(count) = count {
-        let galley = ui.painter().layout_no_wrap(
+        let galley = painter.layout_no_wrap(
             count.to_string(),
             theme::semibold(12.0),
-            palette.on_accent,
+            palette.on_accent.gamma_multiply(shown),
         );
         let pill = Rect::from_center_size(
             pos2(right - (galley.size().x + 12.0) / 2.0, rect.center().y),
             vec2((galley.size().x + 12.0).max(20.0), 20.0),
         );
-        ui.painter()
-            .rect_filled(pill, CornerRadius::same(10), palette.accent);
-        ui.painter().galley(
+        painter.rect_filled(
+            pill,
+            CornerRadius::same(10),
+            palette.accent.gamma_multiply(shown),
+        );
+        painter.galley(
             pill.center() - galley.size() / 2.0,
             galley,
             palette.on_accent,
         );
         right = pill.left() - 6.0;
     }
+    let left = rect.left() + open_center + open_width / 2.0 + 14.0;
+    if right - left < 10.0 {
+        return response;
+    }
+    let font = if selected {
+        theme::semibold(14.0)
+    } else {
+        theme::medium(14.0)
+    };
+    let text_color = color.gamma_multiply(shown);
     let mut job = LayoutJob::default();
-    job.append(label, 0.0, egui::TextFormat::simple(font, color));
-    job.wrap.max_width = (right - icon_rect.right() - 14.0).max(10.0);
+    job.append(label, 0.0, egui::TextFormat::simple(font, text_color));
+    job.wrap.max_width = right - left;
     job.wrap.max_rows = 1;
     job.wrap.overflow_character = Some('…');
-    let galley = ui.painter().layout_job(job);
-    ui.painter().galley(
-        pos2(
-            icon_rect.right() + 14.0,
-            rect.center().y - galley.size().y / 2.0,
-        ),
+    let galley = painter.layout_job(job);
+    painter.galley(
+        pos2(left, rect.center().y - galley.size().y / 2.0),
         galley,
-        color,
+        text_color,
     );
     response
+}
+
+/// A sidebar section's heading over its rows, folding away with the
+/// labels: on the rail only the gap above it is left.
+pub fn sidebar_heading(ui: &mut Ui, palette: &Palette, fold: Fold, text: &str) {
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), 16.0 + 24.0 * fold.open),
+        Sense::hover(),
+    );
+    let shown = ((fold.open - 0.25) / 0.75).clamp(0.0, 1.0);
+    if shown <= 0.0 || !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).text(
+        pos2(rect.left() + 12.0, rect.bottom() - 6.0),
+        egui::Align2::LEFT_BOTTOM,
+        text,
+        theme::semibold(14.0),
+        palette.secondary.gamma_multiply(shown),
+    );
 }
 
 /// One of the chips over a list, YouTube's way: a pill on `surface`,

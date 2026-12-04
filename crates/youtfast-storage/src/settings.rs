@@ -750,6 +750,10 @@ pub struct Settings {
     /// The sidebar collapsed to its rail of keys and avatars.
     #[serde(default)]
     pub sidebar_collapsed: bool,
+    /// The open sidebar's width in points, once the user has dragged its
+    /// edge; `None` keeps the interface style's own width.
+    #[serde(default)]
+    pub sidebar_width: Option<u16>,
     /// The sidebar's buttons in the order drawn, each shown or hidden. A
     /// saved list is read through [`sanitize_sidebar`], so it is complete.
     #[serde(default = "default_sidebar", deserialize_with = "read_sidebar")]
@@ -973,6 +977,7 @@ impl Default for Settings {
             theater: false,
             scroll_miniplayer: false,
             sidebar_collapsed: false,
+            sidebar_width: None,
             sidebar: default_sidebar(),
             autoplay: on(),
             captions: None,

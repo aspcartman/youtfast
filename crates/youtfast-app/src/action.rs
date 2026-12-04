@@ -91,6 +91,8 @@ pub enum Action {
     SetScrollMiniplayer(bool),
     /// The sidebar's buttons: their order and which are shown.
     SetSidebar(Vec<youtfast_storage::settings::SidebarEntry>),
+    /// The open sidebar's width, dragged to by its edge.
+    SetSidebarWidth(u16),
     SetPlaybackBuffer(youtfast_storage::settings::PlaybackBuffer),
     SetHistorySync(youtfast_storage::settings::HistorySync),
     SeekChapter(bool),
