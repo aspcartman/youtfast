@@ -1,4 +1,5 @@
-//! Session-only video tabs. Background tabs never start playback or record history.
+//! Video tabs. Background tabs never start playback or record history; the
+//! app keeps the open videos in the library so they come back next launch.
 //! Where each video was left stays in the library's history, whose resume rule
 //! (restart near the start or end) the tabs share.
 use youtfast_core::model::Video;

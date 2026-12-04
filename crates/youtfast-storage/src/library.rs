@@ -95,6 +95,11 @@ pub struct Library {
     /// Per-item modification timestamps and tombstones for device sync.
     #[serde(default, skip_serializing_if = "SyncMetadata::is_empty")]
     pub(crate) sync: SyncMetadata,
+    /// The video tabs open when the app last ran, in their order; reopened
+    /// as background tabs on launch. This device's only: device sync and
+    /// backups leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_tabs: Vec<Video>,
     /// Whether loading assigned fresh IDs that must be saved before syncing.
     #[serde(skip)]
     migrated_playlist_ids: bool,
@@ -135,6 +140,7 @@ struct RawLibrary {
     sync: SyncMetadata,
     account: Option<AccountSource>,
     playlists: Vec<DevicePlaylist>,
+    open_tabs: Vec<Video>,
 }
 
 impl From<RawLibrary> for Library {
@@ -151,6 +157,7 @@ impl From<RawLibrary> for Library {
             hidden_videos: raw.hidden_videos,
             blocked_channels: raw.blocked_channels,
             sync: raw.sync,
+            open_tabs: raw.open_tabs,
             migrated_playlist_ids: false,
             account: raw.account,
             watched_ids: HashMap::new(),
@@ -2407,6 +2414,20 @@ mod tests {
         let imported = library.playlists().find(|p| p.name == "Imported").unwrap();
         assert!(DevicePlaylist::is_sync_id(&imported.id));
         assert_eq!(imported.videos.len(), 1);
+    }
+
+    #[test]
+    fn open_tabs_survive_a_reload_but_stay_on_this_device() {
+        let mut library = Library::default();
+        library.open_tabs = vec![video("tab00000001"), video("tab00000002")];
+        let json = serde_json::to_string(&library).unwrap();
+        let loaded: Library = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.open_tabs, library.open_tabs);
+
+        let snapshot = serde_json::to_string(&library.sync_snapshot(38452)).unwrap();
+        assert!(!snapshot.contains("tab00000001"));
+        let backup = crate::backup::to_json(&library).unwrap();
+        assert!(!backup.contains("tab00000001"));
     }
 
     #[test]

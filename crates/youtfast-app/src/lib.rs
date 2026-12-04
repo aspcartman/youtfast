@@ -1495,6 +1495,11 @@ impl App {
             ..State::default()
         };
         state.refresh_sync_addresses();
+        // The tabs open at the last exit come back in the background: none
+        // plays until chosen, and then it resumes where history left it.
+        for video in state.library.open_tabs.clone() {
+            state.video_tabs.add(video);
+        }
         let gpu = gpu(cc);
         let (player, surface) = match Mpv::new(
             ctx,
@@ -2671,6 +2676,16 @@ impl App {
         }
     }
 
+    /// Copies the open video tabs into the library; whether they changed.
+    fn remember_open_tabs(&mut self) -> bool {
+        let tabs = &self.state.video_tabs;
+        if tabs.videos().eq(self.state.library.open_tabs.iter()) {
+            return false;
+        }
+        self.state.library.open_tabs = tabs.videos().cloned().collect();
+        true
+    }
+
     fn save_library(&mut self) {
         self.library_revision.set(self.library_revision.get() + 1);
         self.backend
@@ -2801,6 +2816,9 @@ impl eframe::App for App {
         for action in actions {
             self.apply(&ctx, action);
         }
+        if self.remember_open_tabs() {
+            self.save_library();
+        }
     }
 
     fn on_exit(&mut self, gl: Option<&glow::Context>) {
@@ -2816,6 +2834,7 @@ impl eframe::App for App {
                 .library
                 .set_position(&video.id, status.position, status.duration);
         }
+        self.remember_open_tabs();
         // A volume changed in the last second is not saved yet.
         self.backend
             .save_final(&self.state.library, &self.state.settings, &self.dirs);
