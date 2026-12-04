@@ -1,4 +1,5 @@
-//! Video tabs, listed in the sidebar while browsing as well as watching.
+//! Video tabs, listed in the sidebar while browsing as well as watching,
+//! each marked by its video's thumbnail.
 use egui::{CornerRadius, CursorIcon, Rect, Sense, Stroke, pos2, vec2};
 
 use super::*;
@@ -65,7 +66,7 @@ pub(super) fn sidebar_section(
     }
 }
 
-/// One tab's row: the sidebar row with a close button at its end while
+/// One tab's row: its video's thumbnail and title, with a close button at its end while
 /// the sidebar is open enough to show it; a middle click closes it too.
 fn video_tab(
     ui: &mut egui::Ui,
@@ -84,7 +85,7 @@ fn video_tab(
     } else {
         display_title
     };
-    let mark = widgets::Mark::Icon(Icon::Play);
+    let mark = widgets::Mark::Thumbnail(widgets::video_thumbnail(ui, state, video));
     let response = widgets::sidebar_row(
         ui,
         palette,

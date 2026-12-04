@@ -231,6 +231,8 @@ pub enum Mark<'a> {
     Icon(Icon),
     /// A round picture and the name whose initial stands in for it.
     Avatar(Option<&'a str>, &'a str),
+    /// A video's thumbnail, 16:9 and rounded.
+    Thumbnail(egui::Image<'static>),
 }
 
 /// One sidebar row, the same on the rail and open: a rounded fill when
@@ -303,14 +305,26 @@ pub fn sidebar_row(
     let (rail_width, open_width, open_center) = match mark {
         Mark::Icon(_) => (24.0, 20.0, 22.0),
         Mark::Avatar(..) => (28.0, 24.0, 22.0),
+        Mark::Thumbnail(_) => (36.0, 32.0, 28.0),
     };
     let mark_width = egui::lerp(rail_width..=open_width, open);
-    let mark_size = vec2(mark_width, mark_width);
+    let mark_size = match mark {
+        Mark::Thumbnail(_) => vec2(mark_width, mark_width * 9.0 / 16.0),
+        _ => vec2(mark_width, mark_width),
+    };
     let center_x = rect.left() + egui::lerp(fold.rail / 2.0..=open_center, open);
     let mark_rect = Rect::from_center_size(pos2(center_x, rect.center().y), mark_size);
     match mark {
         Mark::Icon(icon) => icon.image(color, mark_width).paint_at(ui, mark_rect),
         Mark::Avatar(url, name) => super::avatar(ui, palette, url, name, mark_rect),
+        Mark::Thumbnail(image) => {
+            let radius = CornerRadius::same(4);
+            painter.rect_filled(mark_rect, radius, palette.surface);
+            image
+                .fit_to_exact_size(mark_size)
+                .corner_radius(radius)
+                .paint_at(ui, mark_rect);
+        }
     }
 
     let count = count.filter(|count| *count > 0);
