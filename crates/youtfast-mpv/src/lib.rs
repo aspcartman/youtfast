@@ -22,6 +22,40 @@ use std::sync::Arc;
 pub use memory::configure_allocator;
 pub use render::{GetProcAddress, Gpu, NativeDisplay, VideoSurface};
 
+/// Homebrew's bin directories, which hold yt-dlp, mpv and python3 on macOS.
+#[cfg(target_os = "macos")]
+const MACOS_TOOL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
+
+/// `PATH` with Homebrew's bin directories put first where missing. An app
+/// started from the Dock or Finder gets launchd's bare `PATH`
+/// (`/usr/bin:/bin:/usr/sbin:/sbin`), and Launch Services applies
+/// Info.plist's `LSEnvironment` unreliably, so mpv's ytdl hook found no
+/// yt-dlp. `None` when nothing is missing.
+#[cfg(target_os = "macos")]
+fn macos_tool_path(current: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
+    let paths: Vec<std::path::PathBuf> = std::env::split_paths(current).collect();
+    let missing: Vec<std::path::PathBuf> = MACOS_TOOL_DIRS
+        .iter()
+        .map(std::path::PathBuf::from)
+        .filter(|dir| !paths.contains(dir))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    std::env::join_paths(missing.into_iter().chain(paths)).ok()
+}
+
+/// Makes yt-dlp findable however the app was launched (see
+/// [`macos_tool_path`]). Call first in `main`, before any thread starts.
+pub fn configure_tool_path() {
+    #[cfg(target_os = "macos")]
+    if let Some(path) = macos_tool_path(&std::env::var_os("PATH").unwrap_or_default()) {
+        // SAFETY: called at the top of `main`, before any other thread
+        // exists that could read the environment concurrently.
+        unsafe { std::env::set_var("PATH", path) };
+    }
+}
+
 /// The streams mpv asks yt-dlp for: the best video with the best sound, or
 /// the best single file when a video has no separate streams. "Best" is
 /// bounded by the format sort [`Mpv::set_max_resolution`] sets.
@@ -1234,6 +1268,20 @@ unsafe extern "C" fn wake(context: *mut c_void) {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_bare_launchd_path_gets_homebrew_first_and_a_full_one_is_kept() {
+        let bare = std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
+        assert_eq!(
+            super::macos_tool_path(bare).as_deref(),
+            Some(std::ffi::OsStr::new(
+                "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            ))
+        );
+        let full = std::ffi::OsStr::new("/usr/local/bin:/usr/bin:/opt/homebrew/bin");
+        assert_eq!(super::macos_tool_path(full), None);
+    }
+
     #[test]
     fn client_events_wake_root_from_a_child_pass() {
         let ctx = egui::Context::default();
