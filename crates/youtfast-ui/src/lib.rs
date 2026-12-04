@@ -89,9 +89,8 @@ pub fn show(
     }
     top_bar(ui, state, actions);
     youtube_pause::show(ui, state);
-    if !(state.view == View::Watch && state.settings.theater) {
-        sidebar(ui, state, actions);
-    }
+    // The sidebar stays in theater mode too: it holds the video tabs.
+    sidebar(ui, state, actions);
     ui.push_id(state.navigation_key(), |ui| {
         let page_scroll = std::mem::take(&mut state.page_scroll);
         if page_scroll != 0.0 {
