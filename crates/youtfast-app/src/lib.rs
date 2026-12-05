@@ -1497,7 +1497,8 @@ impl App {
         state.refresh_sync_addresses();
         // The tabs open at the last exit come back in the background: none
         // plays until chosen, and then it resumes where history left it.
-        for video in state.library.open_tabs.clone() {
+        // Reversed, since each added tab goes on top.
+        for video in state.library.open_tabs.clone().into_iter().rev() {
             state.video_tabs.add(video);
         }
         let gpu = gpu(cc);

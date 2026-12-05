@@ -493,12 +493,12 @@ mod tests {
             (
                 Key::Tab,
                 egui::Modifiers::CTRL,
-                Action::SelectVideoTab("b".into()),
+                Action::SelectVideoTab("c".into()),
             ),
             (
                 Key::Tab,
                 egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
-                Action::SelectVideoTab("c".into()),
+                Action::SelectVideoTab("b".into()),
             ),
             (
                 Key::W,

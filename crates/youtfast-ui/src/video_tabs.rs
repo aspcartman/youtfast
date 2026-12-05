@@ -239,10 +239,11 @@ mod tests {
         ctx.enable_accesskit();
         youtfast_appearance::theme::install_fonts(&ctx);
         let mut state = State::default();
+        // Added last to first: each new tab goes on top.
         for (id, title) in [
-            ("first000000", "First video"),
-            ("second00000", "Second video"),
             ("third000000", "Third video"),
+            ("second00000", "Second video"),
+            ("first000000", "First video"),
         ] {
             state.video_tabs.add(Video {
                 title: title.into(),
