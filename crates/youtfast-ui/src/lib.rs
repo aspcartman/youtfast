@@ -682,6 +682,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
                 rail: ui.available_width() - (drawn - spec.sidebar_rail),
                 edge: ui.ctx().content_rect().left(),
             };
+            widgets::sidebar_strip(ui, palette, fold, None);
             for (index, (icon, view, label, count)) in sidebar_items(state).into_iter().enumerate()
             {
                 let selected = state.view == view
@@ -708,6 +709,7 @@ fn sidebar(ui: &mut egui::Ui, state: &State, actions: &mut Vec<Action>) {
             }
             video_tabs::sidebar_section(ui, state, fold, actions);
             sidebar_channels(ui, state, fold, actions);
+            widgets::sidebar_strip(ui, palette, fold, Some(ui.min_rect()));
         };
         // One scroll area for the whole sidebar: views, tabs and channels.
         let mut draw_contents = |ui: &mut egui::Ui| {
@@ -2016,6 +2018,55 @@ mod tests {
         }
         assert_eq!(strips.len(), 1, "{strips:?}");
         assert_eq!(strips[0].left(), 0.0);
+    }
+
+    #[test]
+    fn the_accent_strip_glides_to_the_newly_current_row() {
+        let ctx = egui::Context::default();
+        youtfast_appearance::theme::install_fonts(&ctx);
+        let mut state = State {
+            view: View::History,
+            ..Default::default()
+        };
+        let accent = state.palette.accent;
+        let mut time = 0.0;
+        // Draws `frames` at 60 fps and returns the strip's centre.
+        let mut run = |state: &mut State, frames: usize| {
+            let mut center = None;
+            for _ in 0..frames {
+                time += 1.0 / 60.0;
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(1512.0, 906.0),
+                        )),
+                        time: Some(time),
+                        ..Default::default()
+                    },
+                    |ui| show(ui, state, None, None, &mut Vec::new()),
+                );
+                output.textures_delta.clear();
+                center = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() == 3.0 && rect.fill.r() == accent.r() =>
+                    {
+                        Some(rect.rect.center().y)
+                    }
+                    _ => None,
+                });
+            }
+            center.expect("the strip is drawn")
+        };
+        let history = run(&mut state, 60);
+        state.view = View::Home;
+        let moving = run(&mut state, 3);
+        let home = run(&mut state, 60);
+        assert!(home < history, "Home is above History: {home} vs {history}");
+        assert!(
+            moving < history - 1.0 && moving > home + 1.0,
+            "between the rows a few frames in: {home} < {moving} < {history}"
+        );
     }
 
     #[test]
