@@ -50,12 +50,16 @@ impl<C> VideoTabs<C> {
         self.video(self.active()?)
     }
 
+    /// A new tab goes on top of the list, so the latest opened is first.
     pub fn add(&mut self, video: Video) {
         if self.video(&video.id).is_none() {
-            self.tabs.push(Tab {
-                video,
-                context: None,
-            });
+            self.tabs.insert(
+                0,
+                Tab {
+                    video,
+                    context: None,
+                },
+            );
         }
     }
 
@@ -160,11 +164,17 @@ mod tests {
     #[test]
     fn move_to_reorders_and_keeps_the_active_tab() {
         let mut tabs = VideoTabs::<()>::default();
+        let order = |tabs: &VideoTabs<()>| tabs.videos().map(|v| v.id.clone()).collect::<Vec<_>>();
         for id in ["a", "b", "c", "d"] {
             tabs.add(Video::from_id(id.into()));
         }
+        assert_eq!(order(&tabs), ["d", "c", "b", "a"]);
+        // Back to a, b, c, d so the moves below read plainly.
+        tabs.move_to("a", 0);
+        tabs.move_to("b", 1);
+        tabs.move_to("c", 2);
+        assert_eq!(order(&tabs), ["a", "b", "c", "d"]);
         tabs.open(Video::from_id("b".into()));
-        let order = |tabs: &VideoTabs<()>| tabs.videos().map(|v| v.id.clone()).collect::<Vec<_>>();
         tabs.move_to("a", 2);
         assert_eq!(order(&tabs), ["b", "c", "a", "d"]);
         tabs.move_to("d", 0);

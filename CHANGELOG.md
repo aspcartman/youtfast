@@ -10,6 +10,8 @@ are the distribution record.
 
 ### Changed
 
+- **New video tabs open at the top** of the sidebar's Tabs section instead of at its end, so the latest one is the first row.
+
 - **Sidebar selection strip glides**: moving to another page slides the red strip from the old row to the new one with an ease-out, instead of fading out in one place and in at the other.
 - **Sidebar selection strip** sits against the window's left edge, outside the current row's highlight, instead of inside it.
 - **Sidebar has no side margin**: its scrollbar sits at the sidebar's edge instead of inside it, and the rows inset their own highlight.
