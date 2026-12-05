@@ -292,27 +292,12 @@ pub fn sidebar_row(
     if lit > 0.0 {
         let fill = mix(palette.surface_hover, palette.surface, on);
         painter.rect_filled(fill_rect, item_radius, fill.gamma_multiply(lit));
-        // The current row's accent: a strip against the window's edge,
-        // outside the row's fill, clipped only to the scrolled viewport.
-        if spec.nav_accent_pill && on > 0.01 {
-            let height = 24.0 * on;
-            let strip = Rect::from_min_max(
-                pos2(fold.edge, rect.center().y - height / 2.0),
-                pos2(fold.edge + 3.0, rect.center().y + height / 2.0),
-            );
-            let clip =
-                Rect::from_x_y_ranges(fold.edge..=rect.right(), ui.clip_rect().y_range());
-            egui::Painter::new(ui.ctx().clone(), ui.layer_id(), clip).rect_filled(
-                strip,
-                CornerRadius {
-                    nw: 0,
-                    sw: 0,
-                    ne: 2,
-                    se: 2,
-                },
-                palette.accent.gamma_multiply(on),
-            );
-        }
+    }
+    // The current row's accent strip is drawn once for the whole sidebar
+    // (see `sidebar_strip`), gliding between rows; a row only says where.
+    if spec.nav_accent_pill && selected {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(sidebar_strip_id(), rect.center().y));
     }
     focus_outline(ui, &response, item_radius);
     let color = mix(palette.secondary, palette.text, lit);
@@ -403,6 +388,70 @@ pub fn sidebar_row(
         text_color,
     );
     response
+}
+
+/// Where the sidebar rows leave the current row's centre for the strip.
+fn sidebar_strip_id() -> egui::Id {
+    egui::Id::unique("sidebar-strip")
+}
+
+/// The accent strip against the window's edge, outside the rows' fills,
+/// marking the current row. Call it before the rows with `None` to forget
+/// last frame's row, and after them with the rows' `content` rect: the
+/// strip eases from where it was to the current row (inside `content`, so
+/// scrolling moves it with its row) and fades out when no row is current.
+pub fn sidebar_strip(ui: &Ui, palette: &Palette, fold: Fold, content: Option<Rect>) {
+    let ctx = ui.ctx();
+    let Some(content) = content else {
+        ctx.data_mut(|data| data.remove::<f32>(sidebar_strip_id()));
+        return;
+    };
+    let target = ctx.data(|data| data.get_temp::<f32>(sidebar_strip_id()));
+    let state_id = sidebar_strip_id().with("at");
+    // Where it is, from the content's top, and how lit; the first time it
+    // starts at its row.
+    let (mut at, mut lit): (f32, f32) = ctx.data(|data| data.get_temp(state_id)).unwrap_or((
+        target.map_or(0.0, |y| y - content.top()),
+        0.0,
+    ));
+    let dt = ctx.input(|input| input.stable_dt).min(0.1);
+    // Frame-rate independent ease-out: about 90 % of the way in 0.15 s.
+    let ease = 1.0 - (-dt * 15.0).exp();
+    if let Some(y) = target {
+        at += (y - content.top() - at) * ease;
+    }
+    lit += (f32::from(target.is_some()) - lit) * ease;
+    let settled = target.is_none_or(|y| (y - content.top() - at).abs() < 0.25)
+        && (lit - f32::from(target.is_some())).abs() < 0.01;
+    if settled {
+        lit = f32::from(target.is_some());
+        if let Some(y) = target {
+            at = y - content.top();
+        }
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|data| data.insert_temp(state_id, (at, lit)));
+    if lit <= 0.01 {
+        return;
+    }
+    let center = content.top() + at;
+    let height = 24.0 * lit;
+    let strip = Rect::from_min_max(
+        pos2(fold.edge, center - height / 2.0),
+        pos2(fold.edge + 3.0, center + height / 2.0),
+    );
+    let clip = Rect::from_x_y_ranges(fold.edge..=content.right(), ui.clip_rect().y_range());
+    egui::Painter::new(ctx.clone(), ui.layer_id(), clip).rect_filled(
+        strip,
+        CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: 2,
+            se: 2,
+        },
+        palette.accent.gamma_multiply(lit),
+    );
 }
 
 /// A sidebar section's heading over its rows, folding away with the

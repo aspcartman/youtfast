@@ -10,6 +10,7 @@ are the distribution record.
 
 ### Changed
 
+- **Sidebar selection strip glides**: moving to another page slides the red strip from the old row to the new one with an ease-out, instead of fading out in one place and in at the other.
 - **Sidebar selection strip** sits against the window's left edge, outside the current row's highlight, instead of inside it.
 - **Sidebar has no side margin**: its scrollbar sits at the sidebar's edge instead of inside it, and the rows inset their own highlight.
 - **Video tab close button** appears only while the pointer is on the tab, so titles use the whole row otherwise.
