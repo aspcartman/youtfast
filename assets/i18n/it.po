@@ -437,8 +437,8 @@ msgstr "Data di iscrizione"
 msgid "Keyboard shortcuts"
 msgstr "Scorciatoie da tastiera"
 
-msgid "Keyboard shortcuts (?)"
-msgstr "Scorciatoie da tastiera (?)"
+msgid "Keyboard shortcuts (? / F1)"
+msgstr "Scorciatoie da tastiera (? / F1)"
 
 msgid "LIVE"
 msgstr "DAL VIVO"
@@ -1466,6 +1466,33 @@ msgstr "Miniplayer durante lo scorrimento"
 msgid "Keep the video visible when scrolling down to the comments."
 msgstr "Mantieni il video visibile mentre scorri verso i commenti."
 
+msgid "History sync"
+msgstr "Sincronizzazione della cronologia"
+
+msgid "Separate"
+msgstr "Cronologie separate"
+
+msgid "Merged in YouTFast"
+msgstr "Unificata in YouTFast"
+
+msgid "Merged and sent to YouTube"
+msgstr "Unificata e inviata a YouTube"
+
+msgid "Keep account and device history separate. Nothing is sent to YouTube."
+msgstr "Mantieni separate le cronologie dell’account e del dispositivo. Non viene inviato nulla a YouTube."
+
+msgid "Combine account and device history in YouTFast. Nothing is sent to YouTube."
+msgstr "Unisci le cronologie dell’account e del dispositivo in YouTFast. Non viene inviato nulla a YouTube."
+
+msgid "Combine history and send playback reports to Google from your account. Google may treat this as automated access."
+msgstr "Unisci le cronologie e invia a Google i rapporti di riproduzione dal tuo account. Google potrebbe considerarlo un accesso automatizzato."
+
+msgid "Applies to signed-in accounts only."
+msgstr "Si applica solo agli account con accesso effettuato."
+
+msgid "Search history"
+msgstr "Cerca nella cronologia"
+
 msgid "Audio only"
 msgstr "Solo audio"
 
@@ -1481,17 +1508,17 @@ msgstr "Modalità video"
 msgid "Video buffer"
 msgstr "Buffer video"
 
-msgid "Large — 150 MiB / 50 MiB (mpv default)"
-msgstr "Grande — 150 MiB / 50 MiB (predefinito mpv)"
+msgid "Large — up to 60s (150 / 50 MiB)"
+msgstr "Grande — fino a 60 s (150 / 50 MiB)"
 
-msgid "Small — 50 MiB / 20 MiB (less RAM)"
-msgstr "Piccolo — 50 MiB / 20 MiB (meno RAM)"
+msgid "Small — up to 30s (50 / 20 MiB)"
+msgstr "Piccolo — fino a 30 s (50 / 20 MiB)"
 
-msgid "Large (150 MiB ahead, 50 MiB back) buffers several minutes ahead for unstable connections and instant seeking, using more RAM (~300–650 MB) and bandwidth if you skip videos early. Small (50 MiB / 20 MiB) uses less RAM (~200 MB) and data, but holds only ~15–90s ahead."
-msgstr "Grande (150 MiB in avanti, 50 MiB indietro) precarica diversi minuti per connessioni instabili e ricerca istantanea, usando più RAM (~300–650 MB) e dati se salti presto i video. Piccolo (50 MiB / 20 MiB) usa meno RAM (~200 MB) e dati, ma mantiene solo ~15–90 s in avanti."
+msgid "Large buffers up to 60s ahead (capped at 150 MiB ahead, 50 MiB back) for smoother playback on unstable connections and quick nearby seeks. Small buffers up to 30s ahead (50 / 20 MiB) for lower RAM and data use."
+msgstr "Grande precarica fino a 60 s in avanti (limite di 150 MiB avanti, 50 MiB indietro) per una riproduzione più fluida su connessioni instabili e ricerche vicine rapide. Piccolo precarica fino a 30 s (50 / 20 MiB) per usare meno RAM e dati."
 
-msgid "Small (50 MiB ahead, 20 MiB back) keeps RAM usage low (~200 MB) and wastes less data when skipping videos, but holds only ~15–90s ahead and re-downloads when seeking far back. Large (150 MiB / 50 MiB) buffers several minutes ahead using more RAM (~300–650 MB)."
-msgstr "Piccolo (50 MiB in avanti, 20 MiB indietro) mantiene basso l'uso di RAM (~200 MB) e risparmia dati saltando i video, ma conserva solo ~15–90 s in avanti e riscarica quando torni molto indietro. Grande (150 MiB / 50 MiB) precarica diversi minuti usando più RAM (~300–650 MB)."
+msgid "Small buffers up to 30s ahead (capped at 50 MiB ahead, 20 MiB back) to keep RAM and data usage low when skipping videos, re-downloading sooner on longer seeks. Large buffers up to 60s ahead (150 / 50 MiB)."
+msgstr "Piccolo precarica fino a 30 s in avanti (limite di 50 MiB avanti, 20 MiB indietro) per contenere l'uso di RAM e dati cambiando video, riscaricando prima sui salti lunghi. Grande precarica fino a 60 s (150 / 50 MiB)."
 
 msgid "YouTFast {version}"
 msgstr "YouTFast {version}"
@@ -2072,6 +2099,7 @@ msgstr "Non è possibile creare altre playlist su questo dispositivo"
 
 msgid "Playlist is full"
 msgstr "La playlist è piena"
+
 msgid "Picture-in-picture"
 msgstr "Picture-in-picture"
 
@@ -2083,6 +2111,7 @@ msgstr "In riproduzione in picture-in-picture"
 
 msgid "Return video to main window"
 msgstr "Riporta il video nella finestra principale"
+
 msgid "Command palette"
 msgstr "Tavolozza dei comandi"
 
@@ -2376,6 +2405,400 @@ msgstr "Riprova per verificare la connessione."
 
 msgid "Checking whether YouTube requests can resume…"
 msgstr "Verifica in corso: le richieste a YouTube possono riprendere?"
+
+msgid "Select"
+msgstr "Seleziona"
+
+msgid "{count} selected"
+msgstr "{count} selezionati"
+
+msgid "Added to Watch later"
+msgstr "Aggiunto a Guarda più tardi"
+msgid "Best up to 1080p"
+msgstr "Migliore fino a 1080p"
+
+msgid "Best up to 720p"
+msgstr "Migliore fino a 720p"
+
+msgid "Best up to 480p"
+msgstr "Migliore fino a 480p"
+
+msgid "360p (single file)"
+msgstr "360p (file singolo)"
+
+msgid "Install yt-dlp to download videos."
+msgstr "Installa yt-dlp per scaricare i video."
+
+msgid "Install ffmpeg to merge video and audio."
+msgstr "Installa ffmpeg per unire video e audio."
+
+msgid "YouTube asked to verify that you are not a bot."
+msgstr "YouTube ha chiesto di verificare che non sei un bot."
+
+msgid "YouTube is limiting requests."
+msgstr "YouTube sta limitando le richieste."
+
+msgid "This video is not available signed out."
+msgstr "Questo video non è disponibile senza accesso."
+
+msgid "This video is unavailable."
+msgstr "Questo video non è disponibile."
+
+msgid "YouTube refused the download."
+msgstr "YouTube ha rifiutato il download."
+
+msgid "Could not get the media streams. Try updating yt-dlp."
+msgstr "Impossibile ottenere i flussi multimediali. Prova ad aggiornare yt-dlp."
+
+msgid "There is not enough free disk space."
+msgstr "Spazio libero su disco insufficiente."
+
+msgid "Could not write to the download folder."
+msgstr "Impossibile scrivere nella cartella dei download."
+
+msgid "The connection failed during the download."
+msgstr "Connessione interrotta durante il download."
+
+msgid "The download was interrupted."
+msgstr "Il download è stato interrotto."
+
+msgid "Could not download this video."
+msgstr "Impossibile scaricare questo video."
+
+msgid "Download finished"
+msgstr "Download completato"
+
+msgid "Could not delete the downloaded file."
+msgstr "Impossibile eliminare il file scaricato."
+
+msgid "Could not open the download folder."
+msgstr "Impossibile aprire la cartella dei download."
+
+msgid "Downloads"
+msgstr "Download"
+
+msgid "Download"
+msgstr "Scarica"
+
+msgid "Downloaded"
+msgstr "Scaricato"
+
+msgid "Downloaded ✓"
+msgstr "Scaricato ✓"
+
+msgid "Download this video"
+msgstr "Scarica questo video"
+
+msgid "Download all"
+msgstr "Scarica tutto"
+
+msgid "Download all ({count})"
+msgstr "Scarica tutto ({count})"
+
+msgid "Downloads · Waiting for YouTube"
+msgstr "Download · In attesa di YouTube"
+
+msgid "{count} downloading · {percent} · {eta}"
+msgstr "{count} in scaricamento · {percent} · {eta}"
+
+msgid "{count} downloading · {percent}"
+msgstr "{count} in scaricamento · {percent}"
+
+msgid "Downloading {percent}%"
+msgstr "Scaricamento {percent}%"
+
+msgid "Downloading…"
+msgstr "Scaricamento…"
+
+msgid "Downloading"
+msgstr "In scaricamento"
+
+msgid "Queued"
+msgstr "In coda"
+
+msgid "Waiting"
+msgstr "In attesa"
+
+msgid "Waiting for YouTube"
+msgstr "In attesa di YouTube"
+
+msgid "Paused"
+msgstr "In pausa"
+
+msgid "Finished"
+msgstr "Completati"
+
+msgid "Failed"
+msgstr "Non riusciti"
+
+msgid "Merging…"
+msgstr "Unione…"
+
+msgid "Merging streams…"
+msgstr "Unione dei flussi…"
+
+msgid "Resume"
+msgstr "Riprendi"
+
+msgid "Pause all"
+msgstr "Metti tutto in pausa"
+
+msgid "Resume all"
+msgstr "Riprendi tutto"
+
+msgid "Clear finished"
+msgstr "Pulisci completati"
+
+msgid "Delete the files for {count} finished download?"
+msgid_plural "Delete the files for {count} finished downloads?"
+msgstr[0] "Eliminare i file di {count} download completato?"
+msgstr[1] "Eliminare i file di {count} download completati?"
+
+msgid "Deleting…"
+msgstr "Eliminazione dei file…"
+
+msgid "Removing…"
+msgstr "Rimozione dell’account…"
+
+msgid "No more account IDs are available."
+msgstr "Non sono disponibili altri ID account."
+
+msgid "Could not reserve an account ID."
+msgstr "Impossibile riservare un ID account."
+
+msgid "See all downloads"
+msgstr "Vedi tutti i download"
+
+msgid "No downloads yet"
+msgstr "Nessun download ancora"
+
+msgid "Open folder"
+msgstr "Apri cartella"
+
+msgid "Change"
+msgstr "Cambia"
+
+msgid "Show in folder"
+msgstr "Mostra nella cartella"
+
+msgid "Remove from list"
+msgstr "Rimuovi dall’elenco"
+
+msgid "Delete file"
+msgstr "Elimina file"
+
+msgid "Watch"
+msgstr "Guarda"
+
+msgid "Try now"
+msgstr "Riprova ora"
+
+msgid "Enable downloads"
+msgstr "Attiva download"
+
+msgid "I understand"
+msgstr "Ho capito"
+
+msgid "Download only what you have the right to keep: your own uploads, Creative Commons or public-domain videos. YouTube's terms do not allow downloading other content."
+msgstr "Scarica solo ciò che hai il diritto di conservare: i tuoi caricamenti, video Creative Commons o di pubblico dominio. I termini di YouTube non consentono di scaricare altri contenuti."
+
+msgid "{count} videos will be queued in {quality} and download one at a time."
+msgstr "{count} video saranno messi in coda in {quality} e scaricati uno alla volta."
+
+msgid "{count} videos will be queued in {quality} ({parallel} at a time)."
+msgstr "{count} video saranno messi in coda in {quality} ({parallel} alla volta)."
+
+msgid "ffmpeg was not found. Only 360p (single file) and Audio only downloads are available."
+msgstr "ffmpeg non è stato trovato. Sono disponibili solo i download in 360p (file singolo) e Solo audio."
+
+msgid "Download videos from their watch page or card menu."
+msgstr "Scarica i video dalla loro pagina di riproduzione o dal menu della scheda."
+
+msgid "Enable downloads in Settings to save videos."
+msgstr "Attiva i download nelle Impostazioni per salvare i video."
+
+msgid "Offline: showing saved details"
+msgstr "Offline: visualizzazione dei dettagli salvati"
+
+msgid "{downloaded} of {total}"
+msgstr "{downloaded} di {total}"
+
+msgid "{hours} h {minutes} min left"
+msgstr "{hours} h {minutes} min rimanenti"
+
+msgid "{minutes} min left"
+msgstr "{minutes} min rimanenti"
+
+msgid "{seconds} s left"
+msgstr "{seconds} s rimanenti"
+
+msgid "Save local copies of videos for offline playback. Downloads always run signed out."
+msgstr "Salva copie locali dei video per la riproduzione offline. I download vengono sempre eseguiti senza accesso."
+
+msgid "Download folder"
+msgstr "Cartella download"
+
+msgid "Default quality"
+msgstr "Qualità predefinita"
+
+msgid "Used by card menus and Download all. Video resolutions above 360p require ffmpeg."
+msgstr "Usata dai menu delle schede e da Scarica tutto. Le risoluzioni superiori a 360p richiedono ffmpeg."
+
+msgid "Simultaneous downloads"
+msgstr "Download simultanei"
+
+msgid "How many videos download at once. Keeping this at 1 reduces the chance of YouTube rate limits."
+msgstr "Quanti video vengono scaricati contemporaneamente. Tenerlo a 1 riduce il rischio di limiti da YouTube."
+
+msgid "Notify when finished"
+msgstr "Notifica al termine"
+
+msgid "Show a desktop notification when a download finishes."
+msgstr "Mostra una notifica desktop al termine di un download."
+
+msgid "yt-dlp: found"
+msgstr "yt-dlp: trovato"
+
+msgid "yt-dlp: missing"
+msgstr "yt-dlp: mancante"
+
+msgid "ffmpeg: found"
+msgstr "ffmpeg: trovato"
+
+msgid "ffmpeg: missing (needed for 480p, 720p and 1080p downloads)"
+msgstr "ffmpeg: mancante (necessario per i download in 480p, 720p e 1080p)"
+
+msgid "Checking yt-dlp and ffmpeg…"
+msgstr "Verifica di yt-dlp e ffmpeg…"
+
+msgid "Required tools"
+msgstr "Strumenti richiesti"
+
+msgid "Open Downloads"
+msgstr "Apri Download"
+
+msgid "Move to top"
+msgstr "Sposta in cima"
+
+msgid "Save subtitles"
+msgstr "Salva sottotitoli"
+
+msgid "Download captions in your player languages and the original track. Embedded with ffmpeg, or saved as sidecar .vtt files without it."
+msgstr "Scarica i sottotitoli nelle lingue del lettore e nella traccia originale. Incorporati con ffmpeg o salvati come file .vtt separati senza di esso."
+
+msgid "Speed limit"
+msgstr "Limite di velocità"
+
+msgid "Total download bandwidth cap divided across simultaneous downloads. Applies to jobs started afterwards."
+msgstr "Limite totale di banda diviso tra i download simultanei. Si applica ai download avviati in seguito."
+
+msgid "1 MB/s"
+msgstr "1 MB/s"
+
+msgid "2 MB/s"
+msgstr "2 MB/s"
+
+msgid "5 MB/s"
+msgstr "5 MB/s"
+
+msgid "10 MB/s"
+msgstr "10 MB/s"
+
+msgid "Tab closed"
+msgstr "Scheda chiusa"
+
+msgid "Close other tabs"
+msgstr "Chiudi le altre schede"
+
+msgid "Search YouTube"
+msgstr "Cerca su YouTube"
+
+msgid "Video tabs"
+msgstr "Schede video"
+
+msgid "Switch account"
+msgstr "Cambia account"
+
+msgid "Clear queue"
+msgstr "Svuota coda"
+
+msgid "Clear queue?"
+msgstr "Svuotare la coda?"
+
+msgid "Focus filter"
+msgstr "Attiva filtro"
+
+msgid "Fill suggestion"
+msgstr "Completa suggerimento"
+
+msgid "Reopen tab"
+msgstr "Riapri scheda"
+
+msgid "Close miniplayer"
+msgstr "Chiudi miniplayer"
+
+msgid "Grid columns"
+msgstr "Colonne della griglia"
+
+msgid "Select all"
+msgstr "Seleziona tutto"
+
+msgid "Select range"
+msgstr "Seleziona intervallo"
+
+msgid "Open or close tab"
+msgstr "Apri o chiudi scheda"
+
+msgid "Temporary 2×"
+msgstr "2× temporaneo"
+
+msgid "Skip segment"
+msgstr "Salta segmento"
+
+msgid "Tabs and lists"
+msgstr "Schede ed elenchi"
+
+msgid "Middle click"
+msgstr "Clic centrale"
+
+msgid "Double click"
+msgstr "Doppio clic"
+
+msgid "Hold Space / click"
+msgstr "Tieni spazio / clic"
+
+msgid "Shift+click"
+msgstr "Maiusc+clic"
+
+msgid "Ctrl/Cmd+click"
+msgstr "Ctrl/Cmd+clic"
+
+msgid "Open in new tab"
+msgstr "Apri in una nuova scheda"
+
+msgid "Close tab"
+msgstr "Chiudi scheda"
+
+msgid "New tab"
+msgstr "Nuova scheda"
+
+msgid "Next / previous video tab"
+msgstr "Scheda video successiva / precedente"
+
+msgid "Mouse 4 / 5"
+msgstr "Mouse 4 / 5"
+
+msgid "Back (Cmd+[)"
+msgstr "Indietro (Cmd+[)"
+
+msgid "Forward (Cmd+])"
+msgstr "Avanti (Cmd+])"
+
+msgid "Refresh page (Ctrl+R)"
+msgstr "Ricarica pagina (Ctrl+R)"
+
+msgid "Refresh page (Cmd+R)"
+msgstr "Ricarica pagina (Cmd+R)"
 
 msgid "Tabs"
 msgstr "Schede"

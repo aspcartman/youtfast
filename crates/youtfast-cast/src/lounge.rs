@@ -41,6 +41,8 @@ impl Status {
 }
 
 pub struct Session {
+    /// [`BASE`]; tests point it at a local server.
+    base: String,
     gate: RequestGate,
     client: reqwest::Client,
     screen: String,
@@ -63,6 +65,7 @@ impl Session {
             .build()
             .map_err(|_| Error::Unavailable)?;
         let mut session = Self {
+            base: BASE.to_owned(),
             gate: gate.clone(),
             client,
             screen: screen.to_owned(),
@@ -85,7 +88,7 @@ impl Session {
         let data = fetch(
             &self.gate,
             self.client
-                .post(format!("{BASE}/pairing/get_lounge_token_batch"))
+                .post(format!("{}/pairing/get_lounge_token_batch", self.base))
                 .form(&[("screen_ids", self.screen.as_str())]),
         )
         .await?;
@@ -113,7 +116,7 @@ impl Session {
         let data = fetch(
             &self.gate,
             self.client
-                .post(format!("{BASE}/bc/bind"))
+                .post(format!("{}/bc/bind", self.base))
                 .query(&query)
                 .header("Content-Length", "0"),
         )
@@ -167,7 +170,7 @@ impl Session {
         let data = fetch(
             &self.gate,
             self.client
-                .post(format!("{BASE}/bc/bind"))
+                .post(format!("{}/bc/bind", self.base))
                 .query(&self.query())
                 .form(&form),
         )
@@ -198,7 +201,7 @@ impl Session {
         let data = fetch(
             &self.gate,
             self.client
-                .post(format!("{BASE}/bc/bind"))
+                .post(format!("{}/bc/bind", self.base))
                 .query(&query)
                 .header("Content-Length", "0")
                 .timeout(Duration::from_secs(6)),
@@ -547,170 +550,4 @@ async fn fetch(gate: &RequestGate, request: reqwest::RequestBuilder) -> Result<V
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn lounge_429_honors_retry_after_and_subsequent_requests_do_not_connect() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        use youtfast_youtube::backoff::Status as GateStatus;
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let gate = RequestGate::default();
-        let client = youtfast_youtube::innertube::http()
-            .no_proxy()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .unwrap();
-        let started = std::time::Instant::now();
-        let serve = async {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut data = [0; 1024];
-            assert_ne!(socket.read(&mut data).await.unwrap(), 0);
-            socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 180\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
-        };
-        let (first, ()) = tokio::join!(fetch(&gate, client.post(&url)), serve);
-        assert_eq!(first, Err(Error::YouTubePaused));
-        assert!(
-            matches!(gate.status(), GateStatus::PausedUntil(until) if until >= started + Duration::from_secs(180))
-        );
-        assert_eq!(
-            fetch(&gate, client.post(&url)).await,
-            Err(Error::YouTubePaused)
-        );
-        assert!(
-            tokio::time::timeout(Duration::from_millis(20), listener.accept())
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn tv_codes_are_checked_before_any_request() {
-        for code in [
-            "",
-            "12345",
-            "1234 5678 9012 3",
-            "abcd efgh ijkl",
-            "1234-5678-901x",
-        ] {
-            assert_eq!(
-                link(code, &RequestGate::default()).await.err(),
-                Some(Error::InvalidCode),
-                "{code}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_linked_screen_needs_an_id_and_keeps_a_clean_name() {
-        let (id, name) =
-            screen(br#"{"screen":{"screenId":"synthetic-screen","name":"Living\nroom TV","loungeToken":"synthetic"}}"#)
-                .unwrap();
-        assert_eq!(id, "synthetic-screen");
-        assert_eq!(name, "Livingroom TV");
-        let (_, name) = screen(br#"{"screen":{"screenId":"synthetic-screen"}}"#).unwrap();
-        assert_eq!(name, "YouTube on TV");
-        assert_eq!(screen(br#"{"screen":{}}"#), Err(Error::InvalidCode));
-        assert_eq!(screen(b"not json"), Err(Error::InvalidResponse));
-    }
-
-    #[test]
-    fn browser_channel_reads_multiple_packets_and_rejects_non_protocol_data() {
-        let values =
-            packets(b"42\n[[0,[\"c\",\"synthetic-sid\"]]]\n15\n[[1,[\"S\",\"synthetic-gsid\"]]]\n")
-                .unwrap();
-        assert_eq!(values.len(), 2);
-        assert_eq!(values[1][0][1][0], "S");
-        assert!(packets(b"arbitrary error [private diagnostic]").is_err());
-        assert!(packets(b"42\n[[broken").is_err());
-    }
-
-    #[test]
-    fn sponsor_target_requires_content_playback_and_suppresses_advertisements() {
-        let categories = youtfast_core::model::SponsorCategories::default();
-        let segment = youtfast_core::model::Segment {
-            category: "sponsor".into(),
-            start: 10.0,
-            end: 30.0,
-            action: youtfast_core::model::SegmentAction::Skip,
-        };
-        let mut status = Status {
-            video: Some("abcdefghijk".into()),
-            state: Some(1),
-            seconds: Some(12.0),
-            ..Default::default()
-        };
-        assert_eq!(
-            status.sponsor_target("abcdefghijk", std::slice::from_ref(&segment), &categories),
-            Some(30.0)
-        );
-        for state in [-1, 0, 2, 3, 1081, 1082] {
-            status.state = Some(state);
-            assert_eq!(
-                status.sponsor_target("abcdefghijk", std::slice::from_ref(&segment), &categories),
-                None
-            );
-        }
-        status.state = Some(1);
-        status.ad = true;
-        assert_eq!(
-            status.sponsor_target("abcdefghijk", std::slice::from_ref(&segment), &categories),
-            None
-        );
-        status.ad = false;
-        assert_eq!(
-            status.sponsor_target("another_one", std::slice::from_ref(&segment), &categories),
-            None
-        );
-        status.seconds = None;
-        assert_eq!(
-            status.sponsor_target("abcdefghijk", &[segment], &categories),
-            None
-        );
-    }
-
-    #[test]
-    fn playback_confirmation_requires_an_actual_tv_event_not_just_a_successful_post() {
-        let client = youtfast_youtube::innertube::http().build().unwrap();
-        let mut session = Session {
-            gate: RequestGate::default(),
-            client,
-            screen: String::new(),
-            token: String::new(),
-            id: "synthetic".into(),
-            sid: String::new(),
-            gsid: String::new(),
-            rid: 1,
-            offset: 0,
-            aid: 0,
-            status: Status::default(),
-        };
-        session
-            .read(b"[[0,[\"c\",\"synthetic\"]],[1,[\"S\",\"synthetic\"]],[2,[\"noop\"]]]")
-            .unwrap();
-        assert!(session.status.video.is_none());
-        session.read(br#"[[3,["nowPlaying",{"videoId":"abcdefghijk","state":"1","currentTime":"12.5"}]],[4,["onVolumeChanged",{"volume":"65"}]]]"#).unwrap();
-        assert_eq!(session.status.video.as_deref(), Some("abcdefghijk"));
-        assert_eq!(session.status.state, Some(1));
-        assert_eq!(session.status.seconds, Some(12.5));
-        assert_eq!(session.status.volume, Some(65.0));
-        session
-            .read(br#"[[5,["adPlaying",{"adState":"1081","currentTime":"1"}]]]"#)
-            .unwrap();
-        assert!(session.status.ad);
-        assert_eq!(session.status.seconds, Some(12.5));
-        session
-            .read(br#"[[6,["onAdStateChange",{"adState":"1082"}]]]"#)
-            .unwrap();
-        assert!(!session.status.ad);
-        session
-            .read(br#"[[7,["nowPlaying",{"videoId":"another_one"}]]]"#)
-            .unwrap();
-        assert!(session.status.seconds.is_none());
-        assert!(session.status.state.is_none());
-        assert_eq!(session.aid, 7);
-        assert_eq!(number(&serde_json::json!("NaN")), None);
-    }
-}
+mod tests;

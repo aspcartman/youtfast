@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 from release import ROOT, check, copy_public_files
-from native_sources import msys_inventory
+from native_sources import archive_sources, collect_macos, msys_inventory
 
 
 def run(*args):
@@ -233,6 +233,11 @@ def macos(binary, dist):
         "may block it. Use macOS's normal trusted-app approval UI after verification.\n"
         "Interactive QA and matching native sources remain publication gates.\n"
     )
+    # Recover missing notices in both assets before signing the application.
+    sources = dist / "native-sources" / f"youtfast-v{current}-macos-native-sources"
+    sources.mkdir(parents=True, exist_ok=False)
+    identities = collect_macos(directory, sources)
+    archive_sources(sources, dist / f"{sources.name}.tar.gz", identities)
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app.parent)], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app.parent)], check=True)
     return directory

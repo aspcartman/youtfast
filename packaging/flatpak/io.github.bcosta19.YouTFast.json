@@ -12,7 +12,8 @@
     "--socket=pulseaudio",
     "--share=network",
     "--talk-name=org.freedesktop.secrets",
-    "--own-name=org.mpris.MediaPlayer2.youtfast"
+    "--own-name=org.mpris.MediaPlayer2.youtfast",
+    "--filesystem=xdg-videos/YouTFast:create"
   ],
   "cleanup": [
     "*.a",
@@ -113,7 +114,12 @@
       "buildsystem": "simple",
       "build-commands": [
         "install -Dm755 deno /app/bin/deno",
-        "install -Dm644 deno-LICENSE.txt /app/share/licenses/deno/LICENSE.txt"
+        "install -Dm644 deno-source/LICENSE.md /app/share/licenses/deno/LICENSE.txt",
+        "install -Dm644 deno-source/cli/tsc/dts/node/LICENSE /app/share/licenses/deno/node-LICENSE.txt",
+        "install -Dm644 deno-source/cli/tsc/dts/node/undici/LICENSE /app/share/licenses/deno/undici-LICENSE.txt",
+        "install -Dm644 deno-source/ext/webgpu/LICENSE.md /app/share/licenses/deno/webgpu-LICENSE.txt",
+        "install -m644 rusty-v8-LICENSE.txt v8-LICENSE.txt /app/share/licenses/deno/",
+        "base64 -d icu-LICENSE.b64 > /app/share/licenses/deno/icu-LICENSE.txt"
       ],
       "sources": [
         {
@@ -122,8 +128,28 @@
           "sha256": "c6527f24f4b16031d3ae4fa9f658d5f11534c8d84ce7dc8502420280919c3490"
         },
         {
+          "type": "archive",
+          "url": "https://github.com/denoland/deno/releases/download/v2.9.7/deno_src.tar.gz",
+          "sha256": "21069d2f4dd65b6832e3f5c373c24a43a8d35cb3d68d3841e15d0582bed39ea8",
+          "dest": "deno-source"
+        },
+        {
           "type": "file",
-          "path": "deno-LICENSE.txt"
+          "url": "https://raw.githubusercontent.com/denoland/rusty_v8/v150.4.0/LICENSE",
+          "sha256": "1c6356fb751d45f0c53093ebf8a7f5e580e802f51999178e19d60f3ec39e147d",
+          "dest-filename": "rusty-v8-LICENSE.txt"
+        },
+        {
+          "type": "file",
+          "url": "https://raw.githubusercontent.com/denoland/v8/ac1e23989121713ca642f6650b34deff7b686896/LICENSE",
+          "sha256": "6ab33af8774a0f396ee3aeeb761e3229057682d6f9fa7f572e390c2cb3a6e509",
+          "dest-filename": "v8-LICENSE.txt"
+        },
+        {
+          "type": "file",
+          "url": "https://chromium.googlesource.com/chromium/deps/icu/+/ee5f27adc28bd3f15b2c293f726d14d2e336cbd5/LICENSE?format=TEXT",
+          "sha256": "c5a4698576c4195d3b5869d409cb3d4be7fca00201a5f15ecb5b03aae07b2e2e",
+          "dest-filename": "icu-LICENSE.b64"
         }
       ]
     },
@@ -138,6 +164,12 @@
           "type": "file",
           "url": "https://files.pythonhosted.org/packages/e3/bd/520769863744b669440a924271a6159ddd82ad5ae26b4ac4d4b69e9f8d44/yt_dlp_ejs-0.8.0-py3-none-any.whl",
           "sha256": "79300e5fca7f937a1eeede11f0456862c1b41107ce1d726871e0207424f4bdb4"
+        },
+        {
+          "type": "archive",
+          "url": "https://github.com/yt-dlp/ejs/releases/download/0.8.0/yt_dlp_ejs-0.8.0.tar.gz",
+          "sha256": "d5fa1639f63b5c4af8d932495f60689d5370f1a095782c944f7f62a303eb104e",
+          "dest": "ejs-source"
         }
       ]
     },

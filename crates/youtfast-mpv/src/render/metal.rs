@@ -12,7 +12,7 @@
 //! a blank frame. Hardware decoding keeps working: mpv hands VideoToolbox
 //! frames to its context the way it does in eframe's.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::Arc;
 
 use eframe::egui_wgpu::RenderState;
@@ -25,7 +25,9 @@ use objc2_io_surface::{
 };
 use objc2_metal::{MTLDevice, MTLPixelFormat, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage};
 
-use super::{GetProcAddress, Gpu, Inner, NativeDisplay, Target};
+use super::gl::Target;
+use super::{GetProcAddress, Inner, Phase, new_picture};
+use crate::ffi;
 
 type CGLContextObj = *mut c_void;
 type CGLPixelFormatObj = *mut c_void;
@@ -88,8 +90,17 @@ pub(super) struct Bridge {
     /// The fence after the copy into the surface after `front`, which
     /// becomes the front once it signals.
     pending: Option<glow::NativeFence>,
-    /// `Inner::renders` when a surface was last copied.
+    /// How many times mpv rendered into the target, and the count when a
+    /// surface was last copied: whether the ring is behind.
+    renders: u64,
     copied: u64,
+}
+
+/// Whether the surface was shown in `pass` or the one before it in the same
+/// viewport. Nothing here runs after layout as egui_glow's callbacks do, so a
+/// hidden destination cannot know yet whether a visible one follows it.
+pub(super) fn recent(shown: Option<(egui::ViewportId, u64)>, pass: (egui::ViewportId, u64)) -> bool {
+    shown.is_some_and(|(viewport, nr)| viewport == pass.0 && pass.1 <= nr + 1)
 }
 
 /// An IOSurface, the GL framebuffer drawing into it, and its egui texture.
@@ -153,6 +164,7 @@ impl Bridge {
                 front: 0,
                 front_ready: false,
                 pending: None,
+                renders: 0,
                 copied: 0,
             })
         }
@@ -334,43 +346,82 @@ unsafe fn new_surface(
 }
 
 impl Inner {
+    /// mpv's context, made on first use; its lookup becomes the one the
+    /// render context is created with.
+    fn take_bridge(&mut self) -> Option<Bridge> {
+        if let Some(bridge) = self.bridge.take() {
+            return Some(bridge);
+        }
+        if self.failed {
+            return None;
+        }
+        // SAFETY: plain CGL setup.
+        match unsafe { Bridge::new() } {
+            Ok(bridge) => {
+                self.get_proc_address = Arc::clone(&bridge.get_proc_address);
+                Some(bridge)
+            }
+            Err(error) => {
+                log::error!("could not start the video renderer: {error}");
+                self.failed = true;
+                None
+            }
+        }
+    }
+
+    /// Creates the render context without drawing video.
+    pub(super) fn prepare_metal(&mut self) {
+        let Some(bridge) = self.take_bridge() else {
+            return;
+        };
+        // SAFETY: mpv's context is current around the creation.
+        unsafe {
+            let previous = bridge.enter();
+            self.ensure_renderer();
+            CGLSetCurrentContext(previous);
+        }
+        self.bridge = Some(bridge);
+    }
+
     /// Has mpv render when a frame is due, copies a new frame into the next
-    /// surface, and shows the front surface in `rect` as an egui image.
-    pub(super) fn paint_metal(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        let Gpu::Metal(state) = self.gpu.clone() else {
+    /// surface, and shows the front surface in `rect` as an egui image. A
+    /// hidden surface (`!visible`) only consumes due frames, unless it was
+    /// `shown_recently`: another destination is then drawing it.
+    pub(super) fn paint_metal(
+        &mut self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        visible: bool,
+        shown_recently: bool,
+    ) {
+        if !visible && shown_recently {
+            return;
+        }
+        let Some(state) = self.metal.clone() else {
             return;
         };
         let scale = ui.ctx().pixels_per_point();
         let width = (rect.width() * scale).round() as i32;
         let height = (rect.height() * scale).round() as i32;
-        if width <= 0 || height <= 0 || self.failed {
+        if visible && (width <= 0 || height <= 0) {
             return;
         }
-        let mut bridge = match self.bridge.take() {
-            Some(bridge) => bridge,
-            // SAFETY: plain CGL setup.
-            None => match unsafe { Bridge::new() } {
-                Ok(bridge) => bridge,
-                Err(error) => {
-                    log::error!("could not start the video renderer: {error}");
-                    self.failed = true;
-                    return;
-                }
-            },
+        let Some(mut bridge) = self.take_bridge() else {
+            return;
         };
+        self.pending_renderer_release = false;
         // SAFETY: mpv's context is current from `enter` until it is put back.
         let shown = unsafe {
             let previous = bridge.enter();
-            let shown = self.update(
-                &bridge.gl,
-                &bridge.get_proc_address,
-                NativeDisplay::None,
-                width,
-                height,
-                |gl, width, height| Target::new(gl, width, height),
-            );
-            let shown = shown
-                .is_some_and(|fresh| self.copy_to_ring(&mut bridge, &state, width, height, fresh));
+            self.ensure_renderer();
+            let shown = if self.failed {
+                false
+            } else if visible {
+                self.render_metal(&mut bridge, &state, width, height)
+            } else {
+                self.skip_metal();
+                false
+            };
             CGLSetCurrentContext(previous);
             shown
         };
@@ -386,109 +437,128 @@ impl Inner {
         self.bridge = Some(bridge);
     }
 
-    /// Makes the last copied surface the front once its fence signals, then
-    /// copies a frame mpv rendered since the last copy into the surface after
-    /// the front behind a new fence; resizes the ring with the target.
-    /// `fresh` (a new target) forgets the ring's old picture. Returns
-    /// whether the front surface holds a picture. mpv's context current.
-    unsafe fn copy_to_ring(
+    /// The hidden surface: consumes mpv's due frame without drawing it. The
+    /// target and the ring stay, so the picture is there on return. mpv's
+    /// context current.
+    unsafe fn skip_metal(&mut self) {
+        let Some(render) = self.render.as_ref() else {
+            return;
+        };
+        // SAFETY: the caller has mpv's context current.
+        unsafe {
+            let frame_due =
+                ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
+            if self.frame.allowed() && frame_due {
+                let first = self.frame.phase == Phase::Loaded
+                    && render
+                        .next_frame_info()
+                        .is_none_or(|frame| new_picture(frame.flags));
+                match render.skip_render(false) {
+                    Ok(()) => self.frame.skipped(first),
+                    Err(error) => log::warn!("mpv could not skip a frame: {error}"),
+                }
+            }
+        }
+    }
+
+    /// Brings the `width`x`height` target up to date, as `Inner::draw` does
+    /// for the offscreen blit, and copies it to the ring. Returns whether the
+    /// front surface holds a picture to show. mpv's context current.
+    unsafe fn render_metal(
         &mut self,
         bridge: &mut Bridge,
         state: &RenderState,
         width: i32,
         height: i32,
-        fresh: bool,
     ) -> bool {
-        let Some(target) = self.target.as_ref() else {
-            return false;
-        };
-        if fresh {
-            // A new target (a new video or size): what the ring holds, shown
-            // or in flight, is the old picture.
-            if let Some(fence) = bridge.pending.take() {
-                // SAFETY: the caller has mpv's context current.
-                unsafe { bridge.gl.delete_sync(fence) };
-            }
-            bridge.front_ready = false;
-        }
         // SAFETY: the caller has mpv's context current.
         unsafe {
-            if bridge
-                .ring
-                .first()
-                .is_some_and(|surface| surface.width != width || surface.height != height)
+            if self.frame.discard_target()
+                && let Some(old) = self.target.take()
             {
-                bridge.drop_ring(state);
+                old.delete(&bridge.gl);
             }
-            if bridge.ring.is_empty() {
-                for _ in 0..RING {
-                    match new_surface(&bridge.gl, bridge.context, state, width, height) {
-                        Ok(surface) => bridge.ring.push(surface),
-                        Err(error) => {
-                            log::error!("could not share the video with Metal: {error}");
-                            bridge.drop_ring(state);
+            let Some(render) = self.render.as_ref() else {
+                return false;
+            };
+            let frame_due =
+                ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
+            if !self.frame.allowed() {
+                // No framebuffer while the extractor is resolving the stream.
+                return false;
+            }
+            let resized = self
+                .target
+                .as_ref()
+                .is_none_or(|target| target.width != width || target.height != height);
+            if resized {
+                if let Some(old) = self.target.take() {
+                    old.delete(&bridge.gl);
+                }
+                match Target::new(&bridge.gl, width, height) {
+                    Ok(target) => self.target = Some(target),
+                    Err(error) => {
+                        log::error!("could not make the video framebuffer: {error}");
+                        return false;
+                    }
+                }
+            }
+            let Some(target) = self.target.as_ref() else {
+                return false;
+            };
+            if frame_due || resized || self.frame.phase == Phase::NeedsRedraw {
+                let next = render.next_frame_info();
+                if frame_due && next.is_none() && !self.frame_info_missing {
+                    self.frame_info_missing = true;
+                    log::warn!("mpv did not report the next frame; using its update flag instead");
+                }
+                let destination = ffi::mpv_opengl_fbo {
+                    fbo: target.framebuffer.0.get() as c_int,
+                    w: target.width,
+                    h: target.height,
+                    internal_format: glow::RGBA8 as c_int,
+                };
+                // Never timed: this is the UI thread, and sleeping until the
+                // frame's display time stalled every egui frame while a video
+                // played. egui shows the frame on its next present anyway.
+                match render.render(destination, false) {
+                    Ok(()) => {
+                        bridge.renders += 1;
+                        self.frame
+                            .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags)));
+                    }
+                    Err(error) => {
+                        log::warn!("mpv could not draw a frame: {error}");
+                        if resized {
+                            // Nothing drew into the new target.
                             return false;
                         }
                     }
                 }
-                // A new ring holds nothing: copy whatever the target has.
-                bridge.copied = self.renders.wrapping_sub(1);
             }
-            // Promote the copied surface once GL is done with it; never wait.
-            if let Some(fence) = bridge.pending {
-                let status = bridge.gl.client_wait_sync(fence, 0, 0);
-                if status == glow::ALREADY_SIGNALED || status == glow::CONDITION_SATISFIED {
-                    bridge.gl.delete_sync(fence);
-                    bridge.pending = None;
-                    bridge.front = (bridge.front + 1) % RING;
-                    bridge.front_ready = true;
-                }
-            }
-            if bridge.copied != self.renders {
-                // A copy still in flight is overwritten: GL orders the two,
-                // and Metal never reads a surface that is not the front.
-                let next = (bridge.front + 1) % RING;
-                let gl = &bridge.gl;
-                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.framebuffer));
-                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(bridge.ring[next].framebuffer));
-                gl.disable(glow::SCISSOR_TEST);
-                // mpv renders bottom-up for the GL blit path; Metal reads the
-                // surface top-down, so the copy turns it over.
-                gl.blit_framebuffer(
-                    0,
-                    0,
-                    width,
-                    height,
-                    0,
-                    height,
-                    width,
-                    0,
-                    glow::COLOR_BUFFER_BIT,
-                    glow::NEAREST,
-                );
-                gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-                // Metal may sample the surface only once GL is done with it:
-                // the fence says when, and the flush makes it signal.
-                if let Some(old) = bridge.pending.take() {
-                    gl.delete_sync(old);
-                }
-                match gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
-                    Ok(fence) => {
-                        gl.flush();
-                        bridge.pending = Some(fence);
-                    }
-                    Err(error) => {
-                        // No fence: wait for GL here, as before.
-                        log::warn!("could not fence the video copy: {error}");
-                        gl.finish();
-                        bridge.front = next;
-                        bridge.front_ready = true;
-                    }
-                }
-                bridge.copied = self.renders;
-            }
+            // A target that holds the previous video, or a new one with no
+            // frame yet, is not shown: the black backing egui drew stays.
+            self.frame.visible() && copy_to_ring(bridge, target, state, resized)
         }
-        bridge.front_ready
+    }
+
+    /// Deletes the framebuffer and the surfaces of a player resting in the
+    /// warm pool; mpv keeps its frame for the redraw on return.
+    pub(super) fn release_target_metal(&mut self) {
+        let (Some(mut bridge), Some(state)) = (self.bridge.take(), self.metal.clone()) else {
+            return;
+        };
+        // SAFETY: mpv's context is current around the deletion.
+        unsafe {
+            let previous = bridge.enter();
+            if let Some(old) = self.target.take() {
+                old.delete(&bridge.gl);
+                self.frame.target_released();
+            }
+            bridge.drop_ring(&state);
+            CGLSetCurrentContext(previous);
+        }
+        self.bridge = Some(bridge);
     }
 
     /// [`Inner::release`] in mpv's own context; the surfaces go with the
@@ -503,7 +573,7 @@ impl Inner {
             let previous = bridge.enter();
             self.release(&bridge.gl);
             if self.target.is_none()
-                && let Gpu::Metal(state) = &self.gpu
+                && let Some(state) = &self.metal
             {
                 bridge.drop_ring(state);
             }
@@ -527,11 +597,112 @@ impl Inner {
             if let Some(target) = self.target.take() {
                 target.delete(&bridge.gl);
             }
-            if let Gpu::Metal(state) = &self.gpu {
+            if let Some(state) = &self.metal {
                 bridge.drop_ring(state);
             }
             CGLSetCurrentContext(previous);
             CGLDestroyContext(bridge.context);
         }
     }
+}
+
+/// Makes the last copied surface the front once its fence signals, then
+/// copies a frame mpv rendered into `target` since the last copy into the
+/// surface after the front behind a new fence; resizes the ring with the
+/// target. `fresh` (a new target) forgets the ring's old picture. Returns
+/// whether the front surface holds a picture. mpv's context current.
+unsafe fn copy_to_ring(
+    bridge: &mut Bridge,
+    target: &Target,
+    state: &RenderState,
+    fresh: bool,
+) -> bool {
+    let (width, height) = (target.width, target.height);
+    if fresh {
+        // A new target (a new video or size): what the ring holds, shown
+        // or in flight, is the old picture.
+        if let Some(fence) = bridge.pending.take() {
+            // SAFETY: the caller has mpv's context current.
+            unsafe { bridge.gl.delete_sync(fence) };
+        }
+        bridge.front_ready = false;
+    }
+    // SAFETY: the caller has mpv's context current.
+    unsafe {
+        if bridge
+            .ring
+            .first()
+            .is_some_and(|surface| surface.width != width || surface.height != height)
+        {
+            bridge.drop_ring(state);
+        }
+        if bridge.ring.is_empty() {
+            for _ in 0..RING {
+                match new_surface(&bridge.gl, bridge.context, state, width, height) {
+                    Ok(surface) => bridge.ring.push(surface),
+                    Err(error) => {
+                        log::error!("could not share the video with Metal: {error}");
+                        bridge.drop_ring(state);
+                        return false;
+                    }
+                }
+            }
+            // A new ring holds nothing: copy whatever the target has.
+            bridge.copied = bridge.renders.wrapping_sub(1);
+        }
+        // Promote the copied surface once GL is done with it; never wait.
+        if let Some(fence) = bridge.pending {
+            let status = bridge.gl.client_wait_sync(fence, 0, 0);
+            if status == glow::ALREADY_SIGNALED || status == glow::CONDITION_SATISFIED {
+                bridge.gl.delete_sync(fence);
+                bridge.pending = None;
+                bridge.front = (bridge.front + 1) % RING;
+                bridge.front_ready = true;
+            }
+        }
+        if bridge.copied != bridge.renders {
+            // A copy still in flight is overwritten: GL orders the two,
+            // and Metal never reads a surface that is not the front.
+            let next = (bridge.front + 1) % RING;
+            let gl = &bridge.gl;
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.framebuffer));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(bridge.ring[next].framebuffer));
+            gl.disable(glow::SCISSOR_TEST);
+            // mpv renders bottom-up for the GL blit path; Metal reads the
+            // surface top-down, so the copy turns it over.
+            gl.blit_framebuffer(
+                0,
+                0,
+                width,
+                height,
+                0,
+                height,
+                width,
+                0,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            // Metal may sample the surface only once GL is done with it:
+            // the fence says when, and the flush makes it signal.
+            if let Some(old) = bridge.pending.take() {
+                gl.delete_sync(old);
+            }
+            match gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
+                Ok(fence) => {
+                    gl.flush();
+                    bridge.pending = Some(fence);
+                }
+                Err(error) => {
+                    // No fence: wait for GL here, as before.
+                    log::warn!("could not fence the video copy: {error}");
+                    gl.finish();
+                    bridge.front = next;
+                    bridge.front_ready = true;
+                }
+            }
+            bridge.copied = bridge.renders;
+        }
+    }
+    bridge.front_ready
 }

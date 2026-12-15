@@ -24,6 +24,19 @@ See [runtime requirements](../README.md) and [distribution](distribution.md).
 
 Arrows express the **allowed downward dependency direction**, not every edge
 in Cargo. A crate must not depend on its own or a higher layer.
+`python3 tools/arch_check.py` reads this diagram as the policy and checks
+every dependency kind in `cargo metadata` against it; a new crate goes into
+the diagram in the same change.
+Keep one numbered node per layer and link consecutive layers from highest to
+lowest. The quick check covers direct path dependencies on every target,
+including build and test dependencies. `python3 tools/guardrails.py --resolved-only`
+also follows resolved package IDs through external packages with all features
+enabled; Cargo may need to fetch sources.
+
+Layer order is necessary but not sufficient. Views dispatch actions instead of
+depending directly on the backend or an HTTP client. Core and logic stay free
+of transport, async runtimes and rendering libraries. Public HTTP must not
+depend on credential stores. Storage may use egui directly in tests only.
 
 ```mermaid
 flowchart TB
@@ -33,7 +46,7 @@ flowchart TB
     L4["4 · youtfast-backend & youtfast-cast<br/>Tokio async runtime, SaveGate & TV casting"]
     L3["3 · youtfast-logic & youtfast-youtube<br/>Pure domain decisions, InnerTube client & RSS feeds"]
     L2["2 · youtfast-storage & youtfast-desktop<br/>Library, settings, platform keyring & single-instance IPC"]
-    L1["1 · youtfast-core<br/>Shared domain models, URL parsing & privacy error filters"]
+    L1["1 · youtfast-core & youtfast-http<br/>Domain models, URL parsing, privacy filters and public HTTP transport"]
     L0["0 · youtfast-i18n, youtfast-mpv & youtfast-appearance<br/>Compiled locales, libmpv FFI & theme palettes"]
     L7 --> L6 --> L5 --> L4 --> L3 --> L2 --> L1 --> L0
 ```
@@ -48,21 +61,38 @@ All paths below are relative to [`crates/`](../crates/).
 
 | Crate | Entry points and responsibility |
 |---|---|
-| `youtfast` | `src/main.rs`: CLI/startup; `src/demo.rs`: offline harness behind `demo`; `build.rs`: Windows icon embedding |
-| `youtfast-ui` | `frame`: views; `palette`: command palette modal; `player`, `watch`, `widgets`, `settings`, `account`: presentation; `bench`: frame-cost harness |
-| `youtfast-app` | `App`, `State`, `Action`; `loading`, `watch`, `accounts`, `notifications`, `player`, `images`, `dearrow`, `device_sync`, `now_playing` |
-| `youtfast-backend` | `src/lib.rs`: runtime, request scheduling and persistence writers; `protocol`: `Command`, `Event`, `Slot`; `sync`: direct peer-to-peer device library listener and client |
+| `youtfast` | `src/main.rs`: startup; `src/cli.rs`: production arguments; `src/demo.rs`: offline harness and extended Clap options behind `demo`; `build.rs`: Windows icon embedding and PNG extraction from the packaged ICO |
+| `youtfast-http` | Public downloads on blocking workers, using pooled reqwest clients and a shared single-worker I/O runtime. Bounded metadata reads and streaming archive verification. |
+| `youtfast-ui` | `frame`: shell with `topbar`, `sidebar`, `shortcuts` and `toast`; `palette`: command palette modal; `player`, `watch`, `downloads`, `library`, `widgets`, `settings`, `account`: presentation; `bench`: frame-cost harness |
+| `youtfast-app` | `App`: runtime handles; `state`, `snapshots`, `history_cache`, `listing_caches`: view state; `lifecycle`, `frame`, `events`, `apply`: startup, frame loop, backend events and actions; `loading`, `watch`, `downloads`, `selection`, `accounts`, `notifications`, `player`, `images`, `dearrow`, `device_sync`, `now_playing` |
+| `youtfast-backend` | `lib`: interface handle; `protocol`: `Command`, `Event`, `Slot`; `runtime` and `context`: worker startup and shared state; `dispatch`: task ordering; `commands/`: routing and domain handlers; `loading`: deadlines and cancellation; `recommendations`: For you candidates; `sessions`: account changes; `persistence`: background writers and final saves; `downloads`: signed-out download queue manager; `sync`: direct peer-to-peer device library listener and client |
 | `youtfast-cast` | `src/lib.rs`: Google Cast adapter; `dial`: discovery/app lifecycle; `lounge`: YouTube on TV transport |
-| `youtfast-youtube` | `backoff`: shared request circuit; `innertube`: data/account API; `ytdlp`: extraction JSON; `extras`: captions/storyboards; `thumbs`: bounded image cache; `sponsorblock`: segments; `dearrow`: community titles/thumbnails |
+| `youtfast-youtube` | `backoff`: shared request circuit; `innertube`: data/account API; `ytdlp`: extraction JSON; `download`: signed-out yt-dlp runner, line parser and progress tracker; `extras`: captions/storyboards; `thumbs`: bounded image cache; `sponsorblock`: segments; `dearrow`: community titles/thumbnails |
 | `youtfast-logic` | `alerts`, `history`, `recommend`, `video_tabs`, `warm_pool`: pure decisions over application data |
-| `youtfast-storage` | `library`, `settings`, `account`, `takeout`, `backup`, `sync`, `paths`: persistence, credentials, imports, exports and device sync |
+| `youtfast-storage` | `library`, `settings`, `downloads`, `recommendations`, `account`, `takeout`, `backup`, `sync`, `paths`: persistence, disposable local recommendation cache, credentials, imports, exports and device sync |
 | `youtfast-desktop` | `instance`: single instance; `diagnostics`: redacted logs; `updater`: verified release installation |
-| `youtfast-core` | `model`, `util`, `links`, `privacy`: shared types, formatting, URL parsing and controlled errors; no IO or drawing |
+| `youtfast-core` | `model`, `download`, `util`, `links`, `privacy`: shared types, formatting, URL parsing and controlled errors; no IO or drawing |
 | `youtfast-i18n` | Build script compiles catalogs from `assets/i18n` |
-| `youtfast-mpv` | `ffi`: client API 2.x; `Mpv`: player ownership/status; `render`: OpenGL video surface (blitted by egui_glow, or on macOS shared with wgpu/Metal through an IOSurface in `render/metal.rs`); `memory`: Linux/glibc allocator tuning and heap trimming |
-| `youtfast-appearance` | `theme`, `icons`, `desktop_font`, `coverage`: palette, transitions, installed fonts, the bundled emoji and fallback faces, colour emoji, and desktop integration |
+| `youtfast-mpv` | `ffi`: client API 2.x; `Mpv`: handle ownership and native calls; `loading`, `controls`, `events`, `tracks`: load options, playback commands, event ordering and status; `render`: OpenGL video surface (blitted by egui_glow, or on macOS shared with wgpu/Metal through an IOSurface in `render/metal.rs`); `memory`: Linux/glibc allocator tuning, heap trimming and system memory pressure |
+| `youtfast-appearance` | `theme`, `icons`, `icon_loader`, `desktop_font`, `coverage`: palette, transitions, installed fonts, the bundled emoji and fallback faces, colour emoji, and desktop integration. `build.rs` rasterizes the white Lucide SVGs into 128 px alpha masks (the largest icon, 32 pt, at 4× scale); `icon_loader` serves them at the physical size egui asks for, so production has no runtime SVG renderer |
 
-Large modules split into feature submodules under `crates/youtfast-ui/src/` (`widgets/`, `player/`, `library/`, `settings/`) and `crates/youtfast-desktop/src/updater/` and re-export their public interfaces from the parent module.
+Feature modules keep their public paths stable and delegate to private submodules.
+For example, `youtfast-backend::downloads` owns the queue, `control` processes
+pause, cancellation and deletion, `runner` executes downloads and `files`
+handles local files. `youtfast-storage::settings` keeps the serialized settings
+together while its children own playback, theme, sync, recommendations, downloads
+and sidebar options. In `youtfast-storage::library`, `serialization` reads the
+stored form, `import` merges backups and Takeout, and `device_sync` and `merge`
+reconcile peer snapshots. In `youtfast-ui::watch`, layout, video, actions,
+menus, comments, Shorts and the queue are separate views. `palette` keeps
+its candidate cache separate from command discovery, search, focus, keyboard
+navigation and drawing. `youtfast-appearance::theme` separates interface styles,
+palette construction and derivation, desktop integration and font selection.
+
+In `youtfast-app`, `loading::requests` sends requests and `loading::fill`
+applies replies. `watch` owns opening videos, tab transitions, local playback,
+preloading, buffering, fallback and player events. `player` coordinates
+picture-in-picture, controls and SponsorBlock.
 
 ## Startup and one frame
 
@@ -128,7 +158,9 @@ A failed retry also ends in the playback error. Bot checks and rate limits
 never trigger the signed-in fallback. `account::ytdl_browser` supplies
 the browser/profile and Linux keyring selection; account cookies are not
 attached to normal extraction. Updating yt-dlp can fix extraction without an
-application release. `ytdlp::ytdl_loaded` reads the hook's extraction JSON.
+application release. On the matching `Loaded` event, the app takes the hook's
+extraction JSON and removes the libmpv property before `ytdlp::ytdl_loaded`
+parses the owned result. Warm players need not retain the raw extraction.
 YouTube refuses a stream with HTTP 403 until its `available_at`; the ytdl hook
 of libmpv 0.42+ waits for it, and `STREAM_OPTIONS` (mpv's `stream-lavf-o`) has
 ffmpeg retry the 403 for up to about 11 seconds on older libmpv
@@ -152,15 +184,21 @@ stateDiagram-v2
 | Player/render invariant | Implementation |
 |---|---|
 | Quality | `mpv::FORMAT` follows the selected quality; Auto is bounded to 1080p |
-| Buffer budget | Standard: 150 MiB ahead / 50 MiB behind; Compact: 50 / 20 MiB, selected by `Settings::playback_buffer` |
+| Buffer budget | Standard: up to 60s ahead (`demuxer-hysteresis-secs=30`), capped at 150 MiB ahead / 50 MiB behind; Compact: up to 30s ahead (`demuxer-hysteresis-secs=15`), capped at 50 / 20 MiB, selected by `Settings::playback_buffer` |
 | Memory reclamation | On Linux/glibc, `memory::configure_allocator` bounds per-thread arenas and `M_MMAP_THRESHOLD` (128 KiB), `Mpv` clears `ytdl_hook` JSON on `stop`, emits `Event::Idle` and calls `malloc_trim(0)` on file end / confirmed idle, and `VideoSurface::release_if_idle` deletes the offscreen FBO and runs a `MPV_RENDER_PARAM_SKIP_RENDERING` render pass on the GL thread after mpv confirms idle so `vo_libmpv` frees its internal video textures |
-| UI thread never waits | `mpv_render_context_render` runs with `BLOCK_FOR_TARGET_TIME` 0 (mpv's default sleeps until the frame's display time and stalled scrolling); on macOS the copy into the IOSurface ring is fenced, and a surface becomes the front only once its fence has signalled, never through `glFinish` |
-| GL lifetime | Create lazily with the GL context current; free in `App::on_exit` before mpv; dropping a surface never frees GL objects without a context |
-| Scrolling | Keep the framebuffer at the full video's physical size; restore egui's scissor before blitting |
+| UI thread never waits (macOS) | Under Metal `mpv_render_context_render` runs with `BLOCK_FOR_TARGET_TIME` 0 (sleeping until the frame's display time stalled scrolling; the OpenGL blit path keeps upstream's timed render); the copy into the IOSurface ring is fenced, and a surface becomes the front only once its fence has signalled, never through `glFinish` |
+| GL lifetime | Create lazily with the GL context current; fast local video loads wait for the first render callback before opening the file; free in `App::on_exit` before mpv; dropping a surface never frees GL objects without a context |
+| Scrolling | The first accepted frame uses an offscreen target. An unclipped, full-window video can then render directly to the default framebuffer while the interface is quiet: the back buffer is not preserved, so mpv renders a direct picture again on every repaint, and three repaints without a new frame within a second (`render::Redraws`) return to the offscreen blit until a whole second passes without them. Other views keep a full-sized offscreen target and restore egui's scissor before blitting. Fully clipped surfaces release the target and redraw from mpv on return. Waiting for a file does not allocate a target. |
+| Adaptive streaming | `watch::BufferPolicy` samples recent compressed bitrate at most every ten seconds. Resolution floors and 25% bitrate headroom stay within the selected byte ceilings. A buffering interruption, including one after a seek, restores those ceilings until a minute passes without buffering; adaptation then resumes. |
 | Aspect | Size from `Status::video_aspect` (`video-out-params/aspect`, after autorotate) |
 | Native integration | Pass Wayland/X11 display handles to mpv for hardware-decoding interop; the eframe fork exposes `CreationContext::get_proc_address` |
 | End of video | `keep-open` makes `eof-reached`, not an end-file event, the playback completion signal |
 | Next video | Queue first, then Up next, then related; playlists keep mixed video and Shorts order, while standalone Shorts loop with `loop-file` |
+
+In audio-only mode or with a playback error (including timeout), the root UI
+invalidates the picture and schedules deletion of the active RGBA8 target on
+the GL thread. Neither state implies mpv is idle. Returning to a loaded local
+video re-arms frames without waiting for another file-loaded event.
 
 The Linux/glibc RSS reclamation probe is ignored in the default test suite:
 its absolute memory thresholds depend on the host allocator and environment.
@@ -172,6 +210,11 @@ drawing when the watch page is absent: an undrawn render-API output stalls.
 Closing it pauses playback; desktop Play returns via `App::show_playing`.
 `Settings::scroll_miniplayer` also allows handoff when the inline player scrolls
 completely out of view; returning sets `State::watch_scroll_to_video`.
+When both destinations queue the same surface in one viewport pass, the
+fully clipped callback yields to the visible one before touching mpv or GL.
+Without a visible destination the callback consumes due frames with a timed
+mpv skip, without allocating or drawing a target. On return it redraws the
+retained frame even if paused and the framebuffer size has not changed.
 Pop-out picture-in-picture opens a deferred viewport (requesting always-on-top
 where supported). Wayland compositors can match its `youtfast-pip` app ID.
 Alongside the in-window mini player, `player::pip` uses `eframe`'s `glow` backend
@@ -235,7 +278,7 @@ order when merging device resume metadata.
 | Comments | `commentSurfaceKey` resolves attachments and voice transcripts; written content wins over a transcript; thread priority marks pinned comments |
 | Continuations | Both endpoint and button forms can load comment replies/pages; authenticated continuations keep their session context |
 | Links in rich text | `Span` maps same-video timestamps, including `0:00`, to seeks; other video/channel/web links retain their target |
-| TLS | InnerTube uses `reqwest` + the OS verifier (`rustls-platform-verifier`); thumbnails, DeArrow branding and updater use `ureq` with Mozilla roots |
+| TLS | All transports use `reqwest`. InnerTube uses the OS verifier (`rustls-platform-verifier`, cached process-wide via `PLATFORM_TLS`); thumbnails, DeArrow, SponsorBlock and the updater use `youtfast-http` with Mozilla roots, isolated from authenticated clients. Only thumbnails automatically follow redirects. The updater validates each destination. DIAL LAN HTTP reuses a plain client. |
 | History sync | Explicitly opt-in; one report per playback after two seconds of active play, bound to the session at playback start; HTTPS YouTube tracking hosts only, no redirects |
 | SponsorBlock | Off by default; requests use the first four hex digits of the video ID's SHA-256, never the full ID; per-category behaviors (`auto_skip`, `manual_skip`, `seek_bar_only`, `ignore`) apply to `skip` and `mute` segment actions |
 | DeArrow | Off by default; branding requests send the first four hex digits of the video ID's SHA-256, cap the decoded response at 1 MiB and keep only the selected branding in a bounded in-memory cache (`DEARROW_CACHE_LIMIT`); optional community thumbnails from `dearrow-thumb.ajay.app` send the video ID and are kept in memory only (`thumbs::is_memory_only`), never written to disk. Disabling thumbnails revokes their queued requests and outstanding replies; disabling both switches also revokes branding lookups |
@@ -244,7 +287,7 @@ order when merging device resume metadata.
 
 A history-report failure is `NotReported`, with no URLs, cookies or response
 body exposed. Playback extraction remains independent of history reporting.
-Response-format fixtures belong in [`tests/youtube_api.rs`](../crates/youtfast-youtube/tests/youtube_api.rs)
+Response-format fixtures belong in [`tests/youtube_api/`](../crates/youtfast-youtube/tests/youtube_api/)
 and module tests; format-change records and live-check instructions live in
 [youtube-api-format.md](youtube-api-format.md).
 
@@ -301,23 +344,46 @@ invalidates a local result or a pending first page, but preserves ready account
 recommendations and their pagination. A change in eligible-history state
 revokes pending topic searches even when For you is offscreen.
 
-The backend supplies history-related candidates, public topic-search
-candidates (when preset topics are selected or custom-interest search is
-opted in, using a separate signed-out client and forwarding duration and
-recency options to YouTube search), and the current time. Seed lookups, topic
-searches and date fallbacks share a budget of three concurrent requests, with
-starts spaced by 200 ms. The backend stops starting misses when one HTTP
-timeout no longer fits, then ranks completed batches before the load watchdog.
+The backend supplies signed-out history-related candidates and public
+topic-search candidates (when preset topics are selected or custom-interest
+search is opted in, both using a signed-out client derived from the shared
+request gate, with topic searches forwarding duration and recency options to
+YouTube search), and the current time. Seed lookups, topic searches and date
+fallbacks share a budget of three concurrent requests, with starts spaced by
+200 ms. The backend stops starting misses when one HTTP timeout no longer fits,
+then ranks completed batches before the load watchdog. On cold local loads, once
+the first three non-empty candidate batches arrive while slower lookups are
+still running, the backend emits one early partial `Payload::ForYou` batch; when
+the final ranked batch lands, the app preserves the first ten visible cards at
+the top (refreshing their metadata and reconciling `State::selection`) and
+appends the rest to avoid layout jumps under the cursor.
 
 The backend keeps up to 64 successful, unranked candidate pages in memory
-for 30 minutes, evicting the oldest first. Seed pages are keyed by video ID
-and session epoch and cleared on account changes. Signed-out topic pages are
-keyed by query and search options (including duration and date), and are only
-used for currently authorized queries. Local ranking changes use cached
-candidates only. Explicit loads, including Retry and topic changes, can fetch
-missing pages. If local filters reject a cached Month page, a ranking-only
-load can use a cached Any-time page, and an explicit load can fetch that
-fallback if it is missing.
+(fresh for 30 minutes, stale-reusable for up to 24 hours, evicting the oldest
+first) and persists these public pages through a serialized background writer to
+`paths::Dirs::recommendations_cache` (`recommendations.json`, `0o600`, capped at
+4 MiB with oldest-page pruning, loaded on the backend thread before the first
+command). Seed pages are keyed by video ID and signed-out topic pages are keyed
+by query and search options (including duration and date), remaining independent
+of account sessions and only used for currently authorized queries. Local
+ranking changes (`RecommendationCacheMode::CacheOnly`) reuse cached candidates
+(falling back to stale entries rather than blanking the view) without fetching.
+Normal loads (`PreferCache`) serve fresh cached pages with zero network
+requests, or immediately emit a preview from stale cached pages while fetching
+fresh replacements in the background. Explicit refreshes on For you (`Refresh`)
+bypass fresh cache entries to fetch new candidates. If local filters reject a
+cached Month page, a ranking-only load can use a cached Any-time page, and an
+explicit load can fetch that fallback if it is missing.
+
+At startup, `App::new` dispatches session restoration (`Command::Switch`) or
+the initial Home load before initializing libmpv and secondary background
+services so network/cache work overlaps with player setup. While an account
+sign-in or startup restore is in flight (`AccountState::SigningIn`), Home
+defers signed-out loads until the session resolves. While the visible For you
+tab is still loading (including during a partial batch), Home defers the
+background subscription feed so RSS and Shorts traffic do not compete with
+recommendations, starting it once For you settles or immediately if the user
+switches to a subscription filter chip.
 
 The pure `youtfast-logic::recommend` filters, scores and interleaves history and
 topic lanes without I/O or metadata lookups. The editor, settings sanitization
@@ -353,15 +419,21 @@ sequenceDiagram
 | Feed filter persistence | Rebuild indexes on deserialization, keeping the newest 5,000 unique hidden video IDs and 1,000 unique blocked channels. |
 | Device sync | Optional peer-to-peer sync over Tailscale, NetBird, or private LAN addresses. Local addresses shown in Settings (`sync::local_sync_endpoints`) exclude container/VM bridges, classify VPN interfaces (Tailscale, NetBird, WireGuard, ZeroTier, generic VPN, or local network), and are refined off the UI thread from `tailscale`/`netbird status --json` (`DeviceSyncAddresses`) so macOS `utunN` and renamed adapters show the right VPN icon. `youtfast-backend::sync::transport` completes a Noise `NNpsk0` handshake with a generated 256-bit pairing key before either endpoint sends an encrypted library snapshot. Without a peer address a round finds devices three ways: `sync::discovery` reads `tailscale status --json` and `netbird status --json` (parsed in `youtfast-storage::sync`, output never logged); `sync::lan` broadcasts a 43-byte query on the listen port, answered on its own task by the listener's UDP socket (at most 16 answers a second, never waiting on the socket), with an HMAC-SHA-256 tag under the key over a random nonce, and replies bound to the query's nonce, so datagrams prove the key without revealing or linking it and replays answer nothing; and each snapshot's `peers` field shares the devices the sender completed exchanges with (private addresses only, at most 32; this tells other key holders your devices' private addresses), which the round contacts once more and an inbound exchange queues for the next round. Shared devices that don't answer are not retried for 10 minutes; with an address set, a device neither shares nor follows shared devices. Rounds try every candidate, eight exchanges at a time; the devices reached plus those that connected in during the round are remembered (up to 32), searches are reused for 10 minutes, and `DeviceSyncCompleted` carries one snapshot per device reached. Snapshots are capped at 64 MiB and tombstone maps at 2,000 entries each. Accounts, sessions, alert timestamps, and settings stay local. Reconfiguration cancels active exchanges and the app discards stale device-sync events using a generation independent of the YouTube session. |
 | Settings | `paths::Dirs::settings`: playback, appearance and other preferences; new persisted fields need `#[serde(default)]` |
+| Downloads | `paths::Dirs::downloads`: device-local restartable download queue and history (bounded to 500 records, evicting oldest Finished/Failed first and never active work), persisted through its own `SaveGate` and `App::on_exit` final save; partial files live in `<cache>/downloads/partial/<id>/` and saved thumbnails in `<data>/downloads/thumbnails/` |
+| Local recommendation cache | `paths::Dirs::recommendations_cache` (`<cache>/recommendations.json`): disposable `0o600` cache of up to 64 public local recommendation candidate pages (capped at 4 MiB, fresh for 30 min, stale preview up to 24 h), written with `write_atomic_cache`; corrupt or version-mismatched files are silently ignored |
 | Invalid input | Preserve invalid JSON/UTF-8 before defaults become writable; read failures or failed backups stop startup |
-| Atomic writes | Reject non-regular targets; synchronize the parent directory on Unix |
+| Atomic writes | Durable state rejects non-regular targets and synchronizes the file and parent directory on Unix (`write_atomic`); disposable thumbnail cache entries use atomic `0o600` temp-file rename without `fsync` (`write_atomic_cache`) |
 | Takeout | Parse/merge off the UI thread; subscriptions CSV uses column positions because headings are localized; history comes from `watch-history.json` |
 | Import bounds | 64 MiB; 20,000 unique subscriptions; latest 1,000 unique history entries; 5,000 Watch later entries. Bounds apply during parsing. Check `App::library_revision` from the import action before merging and again before applying results. Success counts include only rows retained by the merge. |
 | Library backup | Versioned JSON backup (subscriptions, history with resume positions and Watch later; never accounts, sessions or avatar URLs) and OPML 2.0 feeds for canonical YouTube channels. JSON exports must fit restore limits; both exports are written atomically off the UI thread outside managed save paths. || Image cache | One download shared by display/persistence; 4 MiB response, 4096 px per side, four million pixels; disk: 2,000 files / 128 MiB (`thumbs::is_memory_only` skips disk storage for DeArrow thumbnails) |
 | Image lifetime | `images::remote` forgets undrawn images after one minute; downloads are bounded by `thumbs::DOWNLOADS`, retry with backoff, and cannot recreate forgotten retry entries |
 | Kept thumbnails | `thumbs::cached` answers without waiting for a download turn |
+| Display budget | `images` admits up to 48 ordinary requests at once. Repairs go first in a batch; offscreen requests lose their queue position after 150 ms of newer visible passes. `ThumbnailInterest` cancels waits for disk or download permits, for YouTube and DeArrow thumbnails alike, not active transfers. A bounded worker resizes JPEG/PNG before upload, retaining compressed bytes for larger redraws; while a larger decode runs, the smaller texture stays on screen. The 32 MiB soft budget charges compressed bytes plus full source RGBA, evicting least recently drawn entries first while protecting the latest visible pass. |
+| Memory pressure | `youtfast_mpv::memory_pressure` reads Linux `MemAvailable`, Windows `GlobalMemoryStatusEx` or macOS `kern.memorystatus_vm_pressure_level`; a backend worker samples it every ten seconds into an `AtomicBool` the interface reads each frame. Pressure begins below a tenth of installed memory available (256 MiB–1 GiB) and ends once 1.5 times that is available; macOS uses the kernel's own levels. Pressure sheds offscreen images and warm playback. Missing counters keep normal limits. |
+| Playlists | Filtered summaries are cached as a shared immutable slice until the listing key changes. |
 | Watch details | `App::details_cache`: latest 50 videos, 30-minute lifetime |
-| Inactive video tabs | `VideoTabs<TabSnapshot>` keeps bounded watch-page state (up to 100 comments, replies, SponsorBlock segments, scroll offset, playback position/pause/audio-only/speed) and in-memory-only signed-out direct HTTPS stream URLs (`ytdlp::StreamUrls`, never persisted or logged). Alongside the active player, `App::warm_pool` (`youtfast_logic::warm_pool::WarmPool`) lazily holds up to 2 warm `(Mpv, VideoSurface)` slots (`K = 3` total), paused with a shrunk 24 / 8 MiB demuxer budget for instant switching; older tabs evict via LRU or after a 5-minute idle TTL to idle reclaimed slots (`stop()` + `release_if_idle`) and reload through cached stream URLs with one-shot `yt-dlp` fallback. Account and quality changes evict warm slots, and `App::on_exit` destroys every warm surface with the GL context current before dropping its `Mpv` |
+| Closed video tab | The most recently closed video is held in memory for the current account session. Reopening follows normal resume rules. Closing discards the tab snapshot and playback context. |
+| Inactive video tabs | `VideoTabs<TabSnapshot>` keeps bounded watch-page state (up to 100 comments, replies, SponsorBlock segments, scroll offset, playback position/pause/audio-only/speed) and in-memory-only signed-out direct HTTPS stream URLs (`ytdlp::StreamUrls`, never persisted or logged). Alongside the active player, `App::warm_pool` (`youtfast_logic::warm_pool::WarmPool`) lazily holds up to 2 warm `(Mpv, VideoSurface)` slots (`K = 3` total), paused with a shrunk 8 / 2 MiB demuxer budget, `time-pos`/`demuxer-cache-time` unobserved (`Mpv::set_background`, keeping discrete events such as `Event::Idle` active), and their offscreen RGBA8 framebuffer deleted on the GL thread (`VideoSurface::release_target`, keeping `RenderContext` alive so promotion redraws immediately even while paused). Older tabs evict via LRU, on memory pressure or after a 5-minute idle TTL (`stop()` + `release_if_idle`) and reload through cached stream URLs with one-shot `yt-dlp` fallback. Account and quality changes evict warm slots, and `App::on_exit` destroys every warm surface with the GL context current before dropping its `Mpv` |
 | Channel metadata | `State::channel_info`: handles, counts, bio snippets and verified flags enriched in memory from InnerTube channel/search/header responses; cleared on account changes |
 
 Local address identification waits for a 500 ms pause in sync configuration
@@ -392,11 +464,73 @@ file; cookies.txt import parses the user's chosen file. Browser sources can
 include `browser:profile`; expired browser sessions can be read again on restore.
 Credential-store calls use `spawn_blocking` with a timeout. Each account has
 `youtube-session-<id>`; the legacy unnumbered entry migrates to account 1.
+A device-local high-water mark in the library reserves each new account ID
+through the library's save gate before the first keyring write. The mark is
+excluded from peer sync and backups. Removal signs out the active account
+first and keeps the account listed until the keyring confirms deletion.
+Removal results are device-local events and apply only to pending IDs.
 
 Cookies stay **only in the credential store and client memory**. They never
 enter library/settings files, caches, logs or error messages. Authentication
 failure invalidates private events from the **entire pending batch**, including
 ones preceding the failure; device imports and thumbnails remain independent.
+
+## Downloads
+
+Device-local video downloads are opt-in (`Settings::downloads.enabled`, gated by
+a one-time notice) and completely independent of signed-in accounts:
+
+- **Signed-out extraction & privacy**: `youtfast-youtube::download` invokes
+  `yt-dlp` directly without a shell, always signed out and with
+  `--ignore-config`, placing the validated watch URL after `--`. Raw tool
+  output, titles, video IDs, and local paths are never logged; errors are
+  classified into fixed `DownloadError` variants. Merging separate streams
+  (480p/720p/1080p) requires `ffmpeg` on `PATH`; without `ffmpeg` (including in
+  Flatpak), only single-file 360p and audio-only formats are offered. When
+  `ffmpeg` is present, `--embed-chapters` is passed automatically; with
+  **Save subtitles** enabled, caption languages from `player::caption_languages`
+  plus the original track are fetched (`--write-subs --write-auto-subs
+  --sub-format vtt/best`), embedded with `--embed-subs` when `ffmpeg` is
+  present, or captured as sidecar `.vtt` paths on `DownloadRecord::subtitles`
+  otherwise.
+- **Queue & shared request circuit**: `youtfast-backend::downloads` runs a
+  dedicated manager task owning the FIFO queue (reorderable via
+  `DownloadControl::Reorder` without affecting active jobs), active cancel
+  handles, a configurable concurrency limit (1–3, default 1), an optional
+  per-job bandwidth cap (`DownloadControl::SetSpeedLimit`, dividing total
+  **Speed limit** across simultaneous downloads via `-r` for newly started
+  jobs), and a random 2–6 s delay between job starts. Jobs acquire
+  `RequestIntent::Background` permits from the process-wide `RequestGate` (only
+  an explicit `RetryNow` may probe with `RequestIntent::UserInitiated`), mark
+  success on the first downloading progress line, and re-queue at the front
+  while pausing the circuit on `BotCheck` or `RateLimited`. Pausing and
+  cancelling stop yt-dlp with every process it started (its own process group
+  on Unix, `taskkill /T` on Windows), so an `ffmpeg` merge or a one-file
+  build's downloader cannot keep writing. Pausing leaves `.part` files in
+  `downloads_partial(id)` for resumption; cancelling deletes them. Progress events are throttled to at most four per second per job.
+  `Event::Download`, `Event::DownloadTools`, and `Event::DownloadFolderPicked`
+  are on `Event::current`'s account-independent allowlist.
+- **Persistence & offline playback**: `downloads.json` uses `load_json`,
+  `write_atomic`, and a dedicated `SaveGate` sealed by `Backend::save_downloads_final`
+  during `App::on_exit`; `Dirs::export_path` rejects `downloads.json` as an
+  export target. Opening a video whose finished file exists on disk loads it
+  directly via `Mpv::load_direct` (`ytdl=no`, no `begin_playback` permit, no
+  quality menu, attaching any recorded sidecar `DirectLoad::sub_files` via
+  per-file `sub-files-append`), seeds watch-page details from saved
+  `OfflineMeta` when uncached and keeps them with an offline note if
+  `LoadDetails` fails, and `Command::CacheThumbnails` falls back to validated
+  saved thumbnails in `Dirs::download_thumbnails()`. The download manager
+  handles `Command::DeleteDownload` after stopping any active job, including
+  files reported by a racing completion. The app keeps each record until its
+  own success event and saves discovered paths on failure for another attempt.
+  **Clear finished** confirms a fixed snapshot of finished IDs. Confirmation
+  and pending deletion marks live in memory.
+- **In-memory multi-select**: `youtfast-app::selection` holds ephemeral
+  view-scoped selection state (`State::selection`, never persisted, cleared on
+  navigation, refresh, account switch, or in-place listing mutation) supporting
+  toggle, Shift+click range, select-all, and bulk **Download** (routed through
+  the 200-cap `DownloadAll` confirmation), **Add to queue**, and **Watch later**
+  actions across video listings.
 
 ## Casting
 
@@ -460,16 +594,22 @@ flowchart LR
 | Fonts | `SystemFonts` discovers fonts off-thread; `App` installs them when ready. Linux uses `fc-match` per weight and `fc-list :lang=en`; missing families fall back to Inter and set `face_missing` |
 | Font memory | Loaded face bytes are shared for the process lifetime; tests/demo may use synchronous `theme::install_fonts` |
 | Character coverage | `coverage` puts the bundled monochrome Noto Emoji right behind the interface face, a 14-glyph OpenMoji subset for Unicode 16/17 (`tools/emoji_supplement.py`) after Noto, and the bundled Noto fallback (`tools/fonts.py`) last in every family, to cover emoji through Unicode 17, "small caps", styled letters, symbols and common kaomoji without relying on installed fonts for those glyphs; `App::new` adds fastframe-emoji's plugin, which paints the platform's colour emoji over the monochrome glyphs (not in the demo) |
-| Media controls | `now_playing` maps desktop commands to `Action`; Linux uses MPRIS; `SeekBy` is milliseconds and `SetVolume` is 0..1 |
+| Media controls | `now_playing` maps desktop commands to `Action`; Linux uses MPRIS; `SeekBy` uses seconds and `SetVolume` uses percentages |
 | Notifications | Popup and full page share a visit snapshot and mark-seen action; new arrivals join the open snapshot; `logic::alerts` compares seen/notified stamps, backend schedules checks and off-thread notifications |
 | Local recommendations | `logic::recommend` blends history-related videos with optional signed-out topic searches (preset chips and opted-in custom terms) when account recommendations are unavailable or overridden |
 | Rich text | `widgets` uses glyph logical rectangles for links; `Action::OpenUrl` enforces scheme restrictions; eframe's `links` feature is required |
 | Idle rendering | `hover_fade` / `press_fade` request frames only during animation, using the style's `animation_time` |
 | Shared page layout | Settings and Account use the same centered column/cards; index position and scroll selection remain view state in egui memory |
-| Command palette | `ui::palette` (`Ctrl+K` / `Cmd+K`) fuzzy-matches in-memory commands without network requests. Command key events are reserved before drawing the background, then applied to the matching items after the palette editor processes its text input. |
+| Keyboard input | The shell routes keys before layout. Editors retain Escape through focus loss, and grids use the preceding frame’s column count and group boundaries. The detached viewport reads mute and volume from the PiP snapshot and queues actions through the bridge. |
+| Command palette | `ui::palette` (`Ctrl+K` / `Cmd+K`) fuzzy-matches in-memory commands without network requests. When nothing matches, only an explicit search button or Ctrl/Cmd+Enter submits the query to YouTube. Command key events are reserved before drawing the background, then applied to the matching items after the palette editor processes its text input. |
 | Updater | GitHub Releases → install-method detection (`LinuxNative`, `ArchPacman`, `WindowsSetup`, `WindowsPortable`, `MacosBundle`, `Flatpak`) → validated redirects, retries, SHA-256 check against `checksums.txt`, and pre-swap binary/package verification → atomic install (or Windows post-exit apply) and one-click restart; unattended minor/patch updates apply only when non-interactive |
 | Offline demo | `demo` has no backend, keyring, user files, network, media controls or single-instance channel |
-| Desktop icons | `tools/icons.py` generates Windows/macOS icons from SVG; Windows `build.rs` invokes windres directly, including MSVC-host/GNU-target runners |
+| Desktop icons | `tools/icons.py` generates Windows/macOS icons from SVG; Windows `build.rs` invokes windres directly, including MSVC-host/GNU-target runners. The window icon reuses the 24 and 128 px PNGs stored in `packaging/icons/youtfast.ico` |
+
+`watch::heights` shares up to 2,048 measured heights between comments and
+replies. A width or content-signature change invalidates the measurement.
+New rows evict the oldest entry unless it was used in the current egui pass;
+long lists then lay out uncached rows without evicting the whole working set.
 
 Watch layout belongs to `ui::watch` / `ui::player`: aspect-aware inline video,
 theater mode, live controls, chapters, segment overlays and Up next. See
@@ -480,6 +620,16 @@ for controls and modes.
 
 Use [the contributor checks](../CONTRIBUTING.md#checks) for the workspace.
 For one crate: `cargo test -p <crate>` builds only that crate and its dependencies.
+
+`python3 tools/guardrails.py` requires Python 3.11+ and Cargo, not a native
+build. It checks manifest inheritance, direct dependency sources and roles,
+unsafe exceptions, HTTP and log handling, persistence, caches, frame hot paths,
+UI translations and the link between documented YouTube changes and tests.
+Source checks recognize specific Rust patterns, not runtime behavior: keep
+behavioral tests, privacy review and frame measurements. Warnings request review
+but do not fail the command. Rust files over 800 physical lines get a warning;
+over 1,500 requires splitting. The same limits apply to production code and
+tests. Keep large test groups in separate files under the feature they cover.
 
 - Response formats: `cargo test -p youtfast-youtube --test youtube_api`.
 - Live public API: `cargo test -p youtfast-youtube --test youtube_api -- --ignored`.

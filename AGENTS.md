@@ -48,10 +48,11 @@ package fields, dependency versions, profiles and patches, and each crate in
 | `youtfast-mpv` | the player (libmpv), the only crate with FFI |
 | `youtfast-appearance` | palette, icons, fonts, the desktop's theme and font settings |
 | `youtfast-core` | the shared types (`model`), formatting helpers (`util`), YouTube link parsing (`links`) and the fixed messages external errors become (`privacy`); no IO |
+| `youtfast-http` | public downloads without the session (thumbnails, DeArrow, SponsorBlock, the updater): pooled clients with Mozilla roots and bounded reads |
 | `youtfast-storage` | what stays on this computer: library, settings, sessions (`account`), Takeout, file paths |
 | `youtfast-desktop` | single instance, local logs and their redactor, release updater |
 | `youtfast-logic` | pure decisions over video lists: new-upload alerts, history, local recommendations, video tabs |
-| `youtfast-youtube` | the network: InnerTube (`innertube`), yt-dlp (`ytdlp`), SponsorBlock, captions and storyboards (`extras`), the thumbnails' cache; the response-format tests (`tests/youtube_api.rs`) |
+| `youtfast-youtube` | the network: InnerTube (`innertube`), yt-dlp (`ytdlp`), SponsorBlock, captions and storyboards (`extras`), the thumbnails' cache; the response-format tests (`tests/youtube_api/`) |
 | `youtfast-cast` | casting to TVs: Google Cast, DIAL (`dial`) and YouTube's Lounge API (`lounge`) |
 | `youtfast-backend` | the runtime thread; `protocol` is its `Command`s and `Event`s |
 | `youtfast-app` | the state, the actions the views push (`Action`), the remote images (`images`), the desktop's media controls (`now_playing`) |
@@ -85,18 +86,18 @@ back empty or a field takes another's value without any error. Unrecognised
 item renderers are logged (`items::…`) to make that visible.
 
 - Before changing anything that builds requests to YouTube or reads its
-  responses (`crates/youtfast-youtube/src/innertube*`, `crates/youtfast-backend/src/lib.rs`
-  loads), and whenever a listing comes back empty, wrong or refused, read
+  responses (`crates/youtfast-youtube/src/innertube*`, `crates/youtfast-backend/src/loading.rs`,
+  `recommendations.rs` and `commands/`), and whenever a listing comes back empty, wrong or refused, read
   [docs/youtube-api-format.md](docs/youtube-api-format.md). Check the known
   changes (`YT-n`) first: a new symptom is often an old one in another place.
 - Whenever a bug turns out to come from a YouTube format change, in the same
   PR as the fix:
   1. add a `YT-n` entry to `docs/youtube-api-format.md` (symptom, old
      format, new format, fix, tests);
-  2. add regression tests named `ytn_…` to `crates/youtfast-youtube/tests/youtube_api.rs` that pass
+  2. add regression tests named `ytn_…` under `crates/youtfast-youtube/tests/youtube_api/` that pass
      on the new format and fail on the old one. Prove the second part: put
      the old behaviour back for a moment and watch the test fail.
-- `crates/youtfast-youtube/tests/youtube_api.rs` calls the in-tree parsers
+- The `youtube_api` integration target calls the in-tree parsers
   and token builders directly; unit tests next to a module cover what the
   integration test cannot reach. Keep the JSON trimmed and synthetic: no raw
   responses, real tokens of accounts, or personal data.
@@ -121,6 +122,8 @@ item renderers are logged (`items::…`) to make that visible.
 - Run the checks before finishing:
 
   ```sh
+  python3 tools/guardrails.py
+  python3 tools/guardrails.py --resolved-only
   cargo fmt --all --check
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked --all-targets
@@ -190,7 +193,7 @@ large scratch files in `/tmp`.
   failures must not recreate retry entries for images already forgotten.
   A kept file answers without a download turn (`thumbs::cached`); only
   downloads wait, `thumbs::DOWNLOADS` at a time, through one keep-alive
-  agent.
+  client.
 - Logs and external errors use controlled messages, also under `--verbose`
   and `RUST_LOG`. The InnerTube client keeps the session in memory and writes
   no cache, so no file can restore credentials. Never weaken these guards to

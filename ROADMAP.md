@@ -13,10 +13,12 @@ the 0.6.1 tag/draft is preserved. Before publishing a version or promoting one t
   package and its checksums, and review the matching Windows and macOS native
   source archives and notices. The previous release's artifacts do not qualify
   the new candidate.
-- Run clean-machine QA from the [platform checklist](docs/distribution.md) on
-  Windows ([#5](https://github.com/bcosta19/youtfast/issues/5)) and macOS
-  ([#6](https://github.com/bcosta19/youtfast/issues/6)). Local demo rendering
-  and `--version` do not prove playback or keyring behaviour.
+- Complete the [platform review](RELEASING.md#platform-review). Interactive
+  clean-machine qualification remains open on Windows
+  ([#5](https://github.com/bcosta19/youtfast/issues/5)), macOS
+  ([#6](https://github.com/bcosta19/youtfast/issues/6)) and Flatpak on a second
+  supported Linux distribution. A documented patch-release exception does not
+  close any of that work or certify playback or keyring behaviour.
 
 ## Distribution follow-ups
 

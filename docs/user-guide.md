@@ -50,6 +50,17 @@ cargo run --locked --release -- "rust egui"                      # or search
 | Alt+← / →; mouse back / forward | Browse back / forward (Alt keys on Linux/Windows) |
 | Ctrl/Cmd+R | Refresh the current page |
 | Esc | Dismiss a menu/help/countdown, leave full screen, or go back |
+| Ctrl/Cmd+L, Ctrl/Cmd+F, Tab, F1 | Select search text, focus a visible filter, fill the highlighted suggestion, show shortcuts |
+| Cmd+[ / Cmd+] | Back / forward on macOS |
+| PageUp / PageDown, Home / End | Scroll by page, jump to the edges on pages without a list or player |
+| Ctrl/Cmd+T, Ctrl/Cmd+Shift+T, Ctrl/Cmd+1–9, Ctrl/Cmd+W | New tab, reopen last video, select by number, close |
+| J / K, ← / → | Grid rows and columns. H/L switch channel tabs or move horizontally in other grids |
+| Ctrl/Cmd+Enter, Q, W, X | On a video cursor, open a tab, enqueue, toggle Watch later, select |
+| S, =, Enter, Shift+Esc | Skip offered segment, reset speed, play now during countdown, close mini player |
+
+The palette also finds channels, tabs and local playlists. With no match, use Ctrl/Cmd+Enter to search YouTube explicitly. Drag tabs to reorder them or right-click for options. Reopening restores only the video in the same account session, using normal resume rules.
+
+Hold Space during playback for temporary 2×. Use the wheel over volume controls or in full screen. In PiP, use M, arrows, J/L, P to return or Esc to close. In Cast, Enter submits the focused field and Esc closes the picker. Clearing history, the queue, hidden videos or channel speeds requires confirmation.
 
 Text inputs and menus keep their own keys. Focused buttons own Space, and a
 focused volume slider keeps its arrow keys. Outside the player, ↑/↓ scroll the
@@ -105,10 +116,15 @@ thumbnails send each video's ID directly to `dearrow-thumb.ajay.app` and fall
 back to YouTube's thumbnail when unavailable. All DeArrow responses and
 thumbnails stay in a bounded in-memory cache only and are never saved to disk.
 
-Settings → Playback → Video buffer chooses between mpv's standard demuxer cache
-(**Large — 150 MiB / 50 MiB**, the default, buffering several minutes ahead for
-unstable connections and instant seeking) and **Small — 50 MiB / 20 MiB** (to
-keep RAM usage around ~200 MB and use less data when skipping videos early).
+Settings → Playback → Video buffer chooses between two demuxer cache budgets:
+**Large — up to 60s (150 / 50 MiB)** (the default, buffering up to 60 seconds
+ahead for unstable connections and quick nearby seeks) and **Small — up to 30s
+(50 / 20 MiB)** (for lower RAM and data usage when skipping videos early).
+These are ceilings. The player adjusts the buffer to the resolution and bitrate,
+and returns to the selected limits for a minute whenever playback stalls. Up to
+two inactive videos stay loaded for five minutes. Low memory releases them
+sooner, along with offscreen thumbnails; switching back to a released video
+takes longer.
 Audio-only mode (`Shift+A` or the headphones button in the player's controls)
 streams and decodes
 only the audio track (`ba/b` and `vid=no`) for the current video, resetting to
@@ -413,6 +429,10 @@ expiration or sign-in failure also discards private responses from the same
 pending batch. No client cache is written to disk; only the selected
 account's keyring entry can restore its session.
 
+**Remove** signs out the current account immediately and keeps its row until
+the keyring confirms that its session was deleted. If the keyring fails, the
+account stays listed so you can try **Remove** again.
+
 Logs use fixed diagnostic categories rather than account names, video IDs,
 browser profiles, URLs or external error text. This redaction also applies
 to dependencies and to `--verbose` / `RUST_LOG`; more verbose logging does
@@ -572,6 +592,91 @@ every 12 hours while open:
   provide a one-click command copy in Settings → About.
 - **Major versions (`x.0.0`)** never install automatically; they require
   clicking the **Update** button in the app to confirm and install the release.
+
+## Downloads
+
+Downloads are off by default. Open **Settings → Downloads** and turn on
+**Enable downloads**; the first time you enable it, YouTFast shows a one-time
+notice reminding you to download only content you have the right to keep (your
+own uploads, Creative Commons, or public-domain videos) and that YouTube's
+terms do not allow downloading other content. Clicking **I understand** turns
+the feature on. Disabling it later pauses active and queued transfers without
+deleting your saved records or files.
+
+Downloads always run signed out through `yt-dlp` with `--ignore-config`, so
+account cookies and external `yt-dlp` configuration files are never used.
+
+- **Starting a download**: click **Download** next to **Save** on a watch page
+  to pick a format (**Best up to 1080p**, **Best up to 720p**, **Best up to
+  480p**, **360p (single file)**, or **Audio only**), or choose **Download**
+  from a video card's context menu (uses **Default quality**). You can also run
+  **Download this video** from the command palette.
+- **Batch downloads**: playlists, **Watch later**, and a channel's **Videos**
+  tab show **Download all (N)** when downloads are enabled, skipping videos
+  already downloaded or queued and capping each batch at 200 videos behind a
+  confirmation dialog.
+- **Multi-select in video lists**: video listings (search results, playlists, a
+  channel's **Videos** tab, **Watch later**, **Liked**, **History**, **Home**,
+  and **Subscriptions**) offer a **Select** toggle. In selection mode, cards
+  show checkboxes instead of opening the video: click toggles a card,
+  Shift+click selects a range, `Ctrl+A` (`Cmd+A` on macOS) selects all loaded
+  rows, and `Esc` exits selection mode. The top selection bar offers
+  **Download** (when downloads are enabled, using the same 200-video
+  confirmation dialog), **Add to queue**, **Watch later**, and **Clear**.
+- **ffmpeg**: merging separate video and audio streams (480p, 720p, and 1080p,
+  saved as MP4 when the streams allow it or MKV otherwise) requires `ffmpeg` on
+  `PATH`. YouTFast checks for `yt-dlp` and `ffmpeg` under **Settings →
+  Downloads → Required tools**. When `ffmpeg` is missing, only **360p (single
+  file)** and **Audio only** are offered.
+- **Subtitles and chapters**: when `ffmpeg` is available, YouTFast embeds video
+  chapters automatically. Turning on **Save subtitles** (off by default under
+  **Settings → Downloads**) also downloads captions in your player caption
+  languages and the original track: with `ffmpeg` they are embedded into the
+  video file; without `ffmpeg` they are saved beside the video as `.vtt` files,
+  loaded automatically during offline playback, and deleted with the video when
+  you choose **Delete file**.
+- **Queue and limits**: YouTFast runs **Simultaneous downloads** (default 1,
+  configurable 1–3), spaces consecutive starts by 2–6 seconds, and shares the
+  app's YouTube request pause. **Speed limit** (**Off** by default, or **1 MB/s**,
+  **2 MB/s**, **5 MB/s**, **10 MB/s** under **Settings → Downloads**) caps total
+  download bandwidth divided across simultaneous downloads and applies to jobs
+  started afterwards. If YouTube limits requests, transfers pause in
+  **Waiting for YouTube** and resume once the circuit is ready (or click **Try
+  now** after the cooldown). Queued downloads resume automatically after a
+  restart; paused downloads keep their partial files until resumed, while
+  cancelling deletes partial files. **Notify when finished** (on by default)
+  shows a desktop notification when each download completes.
+- **Indicator and Downloads page**: the top bar shows a download indicator with
+  a progress ring, active count badge, warning state when waiting on YouTube,
+  and completion dot. Clicking it opens a compact popover (up to 5 items) with
+  **Pause all** / **Resume all** and **See all downloads**. The **Downloads**
+  page (also in the sidebar when enabled and in the command palette) groups
+  items into **Downloading**, **Queued**, **Paused**, **Finished**, **Failed**,
+  and **Deleting…**, with actions to **Pause**, **Resume**, **Remove**, **Retry**,
+  **Watch**, **Show in folder**, **Remove from list**, or **Delete file**.
+  Queued items can be reordered with **Move up**, **Move down**, **Move to
+  top**, or drag-and-drop without affecting active transfers.
+  **Remove from list** keeps the files for a finished download. **Delete file**
+  deletes its media, saved subtitles and thumbnail. **Remove** on an unfinished
+  download stops it and clears its partial files and any saved files it left.
+  **Clear finished** asks you to confirm the number of downloads to delete.
+  Each row stays until its files are deleted. If deletion fails, that row stays
+  available for another attempt.
+- **Offline playback**: opening a downloaded video anywhere in the app plays
+  the local file directly without `yt-dlp` or network requests (the player's
+  quality menu is hidden for local files). When the network is unavailable, the
+  watch page displays the saved metadata (description, chapters, date, and
+  views) with an **Offline: showing saved details** note, and thumbnails fall
+  back to the saved local copy.
+- **Where files go**: media files are saved to your platform Videos folder
+  under `YouTFast` by default (changeable under **Settings → Downloads →
+  Download folder**). Queue records (up to 500 entries) are stored in
+  `downloads.json`, saved thumbnails in `<data>/downloads/thumbnails/`, and
+  in-progress partial files in `<cache>/downloads/partial/<id>/`.
+- **Flatpak**: the Flatpak sandbox grants write access only to
+  `xdg-videos/YouTFast` (`--filesystem=xdg-videos/YouTFast:create`) and does
+  not bundle the `ffmpeg` CLI, so Flatpak installs offer **360p (single file)**
+  and **Audio only** downloads.
 
 ## Help
 

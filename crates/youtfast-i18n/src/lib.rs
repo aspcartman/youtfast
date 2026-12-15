@@ -64,13 +64,14 @@ impl fastframe_i18n::Locale for Locale {
 
 /// Named placeholders are expanded once, so user text containing another
 /// placeholder is never interpreted as part of the translation template.
-pub fn format(locale: Locale, source: &'static str, args: &[(&str, String)]) -> String {
+pub fn format(locale: Locale, source: &'static str, args: &[(&str, &str)]) -> String {
     interpolate(&gettext(locale, source), args)
 }
 
-pub fn interpolate(template: &str, args: &[(&str, String)]) -> String {
+pub fn interpolate(template: &str, args: &[(&str, &str)]) -> String {
     let mut remaining = template;
-    let mut result = String::with_capacity(template.len());
+    let extra: usize = args.iter().map(|(_, value)| value.len()).sum();
+    let mut result = String::with_capacity(template.len() + extra);
     while let Some(start) = remaining.find('{') {
         result.push_str(&remaining[..start]);
         remaining = &remaining[start..];
@@ -97,10 +98,11 @@ pub fn message(locale: Locale, text: &str) -> Cow<'_, str> {
         return Cow::Borrowed(text);
     };
     if let Some(error) = text.strip_suffix(" Sign in again to see your account.") {
+        let translated = catalog.translate(error, None);
         return Cow::Owned(format(
             locale,
             "{error} Sign in again to see your account.",
-            &[("error", catalog.translate(error, None).into_owned())],
+            &[("error", translated.as_ref())],
         ));
     }
     // Prefixes belong to the application. The suffix is translated only by
@@ -132,11 +134,8 @@ pub fn message(locale: Locale, text: &str) -> Cow<'_, str> {
         ),
     ] {
         if let Some(error) = text.strip_prefix(prefix) {
-            return Cow::Owned(format(
-                locale,
-                template,
-                &[("error", catalog.translate(error, None).into_owned())],
-            ));
+            let translated = catalog.translate(error, None);
+            return Cow::Owned(format(locale, template, &[("error", translated.as_ref())]));
         }
     }
     catalog.translate(text, None)
@@ -145,6 +144,34 @@ pub fn message(locale: Locale, text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortcut_help_and_history_sync_use_translated_labels() {
+        for &locale in Locale::ALL.iter().skip(1) {
+            for label in [
+                "Command palette",
+                "Focus filter",
+                "Tabs and lists",
+                "Reopen tab",
+                "Open in new tab",
+                "Close tab",
+                "New tab",
+                "Next / previous video tab",
+                "History sync",
+                "Separate",
+                "Merged in YouTFast",
+                "Merged and sent to YouTube",
+                "Keep account and device history separate. Nothing is sent to YouTube.",
+                "Combine account and device history in YouTFast. Nothing is sent to YouTube.",
+                "Combine history and send playback reports to Google from your account. Google may treat this as automated access.",
+                "Applies to signed-in accounts only.",
+                "Search history",
+                "Keyboard shortcuts (? / F1)",
+            ] {
+                assert_ne!(gettext(locale, label), label, "{locale:?}: {label}");
+            }
+        }
+    }
 
     #[test]
     fn interface_language_defaults_and_unknown_preferences_fall_back_to_english() {
@@ -171,10 +198,7 @@ mod tests {
     #[test]
     fn formatting_never_interprets_interpolated_user_content() {
         assert_eq!(
-            interpolate(
-                "{name}: {count}",
-                &[("name", "{count}".into()), ("count", "2".into())]
-            ),
+            interpolate("{name}: {count}", &[("name", "{count}"), ("count", "2")]),
             "{count}: 2"
         );
         assert_eq!(

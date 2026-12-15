@@ -64,11 +64,12 @@ jobs:
         run: |
           toolchain=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$toolchain" --profile minimal
-      # As in CI: no Recommends, and a stuck mirror fails here. No package
-      # cache: release builds restore nothing.
+      # Release installs are uncached. The regional EC2 mirrors timed out
+      # in both us-west-2 and us-east-1 on the full package download.
       - name: System dependencies
         timeout-minutes: 30
         run: |
+          sudo sed -Ei 's#https?://[a-z0-9-]+\.ec2\.archive\.ubuntu\.com/ubuntu#https://archive.ubuntu.com/ubuntu#g' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 build-essential pkg-config libmpv-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dev libfontconfig1-dev libssl-dev xvfb xdotool imagemagick dbus-x11 libgl1-mesa-dri
       - name: Build without restored compiler output
@@ -197,6 +198,11 @@ jobs:
           tar -xzf "dist/youtfast-$RELEASE_TAG-x86_64-unknown-linux-gnu.tar.gz" -C packaging/flatpak/built --strip-components=1
           flatpak-builder --user --install --repo=repo --default-branch=stable --bundle-sources build-dir packaging/flatpak/io.github.bcosta19.YouTFast.json
           flatpak run io.github.bcosta19.YouTFast --version
+          flatpak run --command=sh io.github.bcosta19.YouTFast -e -c '
+            for notice in LICENSE.txt rusty-v8-LICENSE.txt v8-LICENSE.txt icu-LICENSE.txt node-LICENSE.txt undici-LICENSE.txt webgpu-LICENSE.txt; do
+              test -s "/app/share/licenses/deno/$notice"
+            done
+          '
           flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo repo "dist/youtfast-$RELEASE_TAG-x86_64.flatpak" io.github.bcosta19.YouTFast stable
           flatpak build-bundle --runtime repo "dist/youtfast-$RELEASE_TAG-flatpak-sources.flatpak" io.github.bcosta19.YouTFast.Sources stable
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -234,7 +240,7 @@ jobs:
           export LIBRARY_PATH=/ucrt64/lib
           cargo build --release --locked --target x86_64-pc-windows-gnu
           python packaging/bundle.py windows --binary target/x86_64-pc-windows-gnu/release/youtfast.exe --prefix "$(cygpath -m /ucrt64)"
-          python packaging/native_sources.py windows "dist/youtfast-$RELEASE_TAG-x86_64-pc-windows-gnu"
+          python packaging/native_sources.py "dist/youtfast-$RELEASE_TAG-x86_64-pc-windows-gnu"
       - name: Extract and smoke test outside the build toolchain PATH
         shell: pwsh
         run: |
@@ -310,13 +316,14 @@ jobs:
         run: |
           cargo build --release --locked
           python3 packaging/bundle.py macos --binary target/release/youtfast
-          python3 packaging/native_sources.py macos "dist/youtfast-$RELEASE_TAG-aarch64-apple-darwin"
       - name: Extract and smoke test packaged application
         run: |
           mkdir -p "$RUNNER_TEMP/youtfast-macos-smoke"
           ditto -x -k "dist/youtfast-$RELEASE_TAG-aarch64-apple-darwin.zip" "$RUNNER_TEMP/youtfast-macos-smoke"
           app="$RUNNER_TEMP/youtfast-macos-smoke/youtfast-$RELEASE_TAG-aarch64-apple-darwin/YouTFast.app"
           codesign --verify --deep --strict "$app"
+          test -s "$app/Contents/Resources/licenses/glib/COPYING"
+          test -s "$app/Contents/Resources/licenses/libunibreak/LICENCE"
           test "$("$app/Contents/MacOS/youtfast" --version)" = "youtfast ${RELEASE_TAG#v}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

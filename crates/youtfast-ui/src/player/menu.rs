@@ -8,7 +8,7 @@ use youtfast_i18n::{Locale, format as trf, gettext as tr};
 
 use super::STRIP;
 use super::surface::on_video_style;
-use youtfast_app::player::{SPEEDS, at_live_edge, speed_label};
+use youtfast_app::player::{SPEEDS, at_live_edge, captions_offered, speed_label};
 use youtfast_app::{Action, PlayerMenu, State};
 use youtfast_appearance::icons::Icon;
 use youtfast_appearance::theme;
@@ -19,6 +19,72 @@ use youtfast_mpv::Status;
 const MENU_WIDTH: f32 = 280.0;
 const MENU_ROW: f32 = 36.0;
 
+fn row_ids() -> egui::Id {
+    egui::Id::unique("player-menu-rows")
+}
+
+fn caption_slider_id() -> egui::Id {
+    egui::Id::unique("player-menu-caption-slider")
+}
+
+fn register_row(ctx: &egui::Context, response: &egui::Response) {
+    ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::Id>>(row_ids())
+            .push(response.id)
+    });
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+}
+
+/// Use the rows actually drawn, including optional captions and quality entries.
+/// Focused buttons receive Enter through egui's normal activation path.
+pub(crate) fn menu_keys(ctx: &egui::Context, state: &mut State) {
+    use egui::{Key, Modifiers};
+    let slider_focused = ctx
+        .data(|d| d.get_temp::<egui::Id>(caption_slider_id()))
+        .is_some_and(|id| ctx.memory(|m| m.focused() == Some(id)));
+    let Some(key) = ctx.input_mut(|input| {
+        [
+            Key::Escape,
+            Key::Backspace,
+            Key::ArrowLeft,
+            Key::ArrowUp,
+            Key::ArrowDown,
+        ]
+        .into_iter()
+        .find(|&key| {
+            !(slider_focused && key == Key::ArrowLeft) && input.consume_key(Modifiers::NONE, key)
+        })
+    }) else {
+        return;
+    };
+    ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+    if matches!(key, Key::Escape | Key::Backspace | Key::ArrowLeft) {
+        state.player_menu = match (state.player_menu, key) {
+            (_, Key::Escape) | (PlayerMenu::Main, _) => PlayerMenu::Closed,
+            (PlayerMenu::CaptionStyle, _) => PlayerMenu::Captions,
+            _ => PlayerMenu::Main,
+        };
+        return;
+    }
+    let rows = ctx
+        .data(|d| d.get_temp::<Vec<egui::Id>>(row_ids()))
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return;
+    }
+    ctx.memory_mut(|m| {
+        let current = rows.iter().position(|id| Some(*id) == m.focused());
+        let next = if key == Key::ArrowDown {
+            current.map_or(0, |i| (i + 1) % rows.len())
+        } else {
+            (current.unwrap_or(0) + rows.len() - 1) % rows.len()
+        };
+        m.request_focus(rows[next]);
+    });
+}
+
 /// The settings menu over the video's bottom right: speed, quality,
 /// captions and autoplay, each opening its list.
 pub(super) fn menu(
@@ -28,7 +94,7 @@ pub(super) fn menu(
     status: &Status,
     live: bool,
     actions: &mut Vec<Action>,
-) {
+) -> bool {
     let locale: Locale = state.settings.language;
     let rows = menu_rows(state, status, live);
     let room = (video.height() - STRIP - 24.0).max(MENU_ROW * 2.0);
@@ -47,6 +113,10 @@ pub(super) fn menu(
         ),
         vec2(width, height),
     );
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(row_ids(), Vec::<egui::Id>::new());
+        d.remove::<egui::Id>(caption_slider_id());
+    });
     egui::Area::new(ui.scope_id().with("player-settings-menu"))
         .fixed_pos(rect.min)
         .order(egui::Order::Foreground)
@@ -111,7 +181,7 @@ pub(super) fn menu(
                             let auto = trf(
                                 locale,
                                 "Auto (up to {resolution}p)",
-                                &[("resolution", Quality::AUTO.to_string())],
+                                &[("resolution", &Quality::AUTO.to_string())],
                             );
                             if pick_row(
                                 ui,
@@ -159,24 +229,27 @@ pub(super) fn menu(
                             ui.horizontal(|ui| {
                                 ui.label(tr(locale, "Size"));
                                 let mut scale = state.settings.caption_scale;
-                                if ui
-                                    .add(Slider::new(&mut scale, 0.5..=2.0).suffix("×"))
-                                    .changed()
-                                {
+                                let slider = ui.add(Slider::new(&mut scale, 0.5..=2.0).suffix("×"));
+                                register_row(ui.ctx(), &slider);
+                                ui.ctx()
+                                    .data_mut(|d| d.insert_temp(caption_slider_id(), slider.id));
+                                if slider.changed() {
                                     actions.push(Action::SetCaptionScale(scale));
                                 }
                             });
                             let mut background = state.settings.caption_background;
-                            if ui
-                                .checkbox(&mut background, tr(locale, "Dark background"))
-                                .changed()
-                            {
+                            let toggle =
+                                ui.checkbox(&mut background, tr(locale, "Dark background"));
+                            register_row(ui.ctx(), &toggle);
+                            if toggle.changed() {
                                 actions.push(Action::SetCaptionBackground(background));
                             }
                         }
                     }
                 });
-        });
+        })
+        .response
+        .clicked_elsewhere()
 }
 
 fn has_channel_id(state: &State) -> bool {
@@ -189,10 +262,13 @@ fn has_channel_id(state: &State) -> bool {
 
 /// How many rows the open page of the menu has.
 fn menu_rows(state: &State, status: &Status, live: bool) -> usize {
+    let captions = captions_offered(state, status);
     match state.player_menu {
         PlayerMenu::Closed => 0,
         PlayerMenu::Main => {
-            4 + usize::from(!at_live_edge(live, status)) + usize::from(status.captions_available())
+            3 + usize::from(!state.playing_local)
+                + usize::from(!at_live_edge(live, status))
+                + usize::from(captions)
         }
         PlayerMenu::Speed => 1 + usize::from(!live && has_channel_id(state)) + SPEEDS.len(),
         PlayerMenu::Quality => 2 + offered(state).len(),
@@ -262,7 +338,7 @@ fn main_menu(
     {
         actions.push(Action::SetAutoplay(!on));
     }
-    if status.captions_available() {
+    if captions_offered(state, status) {
         let current = status
             .subtitles
             .iter()
@@ -290,32 +366,34 @@ fn main_menu(
             state.player_menu = PlayerMenu::Speed;
         }
     }
-    let playing = (status.video_width > 0 && status.video_height > 0).then(|| {
-        Resolution::from_size(
-            status.video_width as u32,
-            status.video_height as u32,
-            status.fps.round() as u32,
-        )
-    });
-    let quality = if state.audio_only {
-        tr(locale, "Audio only").into_owned()
-    } else {
-        match (state.settings.quality, playing) {
-            (Quality::Auto, Some(playing)) => trf(
-                locale,
-                "Auto · {resolution}",
-                &[("resolution", playing.label())],
-            ),
-            (Quality::Auto, None) => tr(locale, "Auto").into_owned(),
-            (_, Some(playing)) => playing.label(),
-            (Quality::Max(lines), None) => format!("{lines}p"),
+    if !state.playing_local {
+        let playing = (status.video_width > 0 && status.video_height > 0).then(|| {
+            Resolution::from_size(
+                status.video_width as u32,
+                status.video_height as u32,
+                status.fps.round() as u32,
+            )
+        });
+        let quality = if state.audio_only {
+            tr(locale, "Audio only").into_owned()
+        } else {
+            match (state.settings.quality, playing) {
+                (Quality::Auto, Some(playing)) => trf(
+                    locale,
+                    "Auto · {resolution}",
+                    &[("resolution", &playing.label())],
+                ),
+                (Quality::Auto, None) => tr(locale, "Auto").into_owned(),
+                (_, Some(playing)) => playing.label(),
+                (Quality::Max(lines), None) => format!("{lines}p"),
+            }
+        };
+        if value_row(ui, &tr(locale, "Quality"), &quality)
+            .on_hover_text(playback_details(status, locale))
+            .clicked()
+        {
+            state.player_menu = PlayerMenu::Quality;
         }
-    };
-    if value_row(ui, &tr(locale, "Quality"), &quality)
-        .on_hover_text(playback_details(status, locale))
-        .clicked()
-    {
-        state.player_menu = PlayerMenu::Quality;
     }
 }
 
@@ -323,8 +401,11 @@ fn main_menu(
 fn menu_row(ui: &mut Ui) -> (Rect, egui::Response) {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), MENU_ROW), Sense::click());
+    register_row(ui.ctx(), &response);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if response.hovered() || response.has_focus() {
         ui.painter()
             .rect_filled(rect, CornerRadius::ZERO, Color32::from_white_alpha(28));
     }
@@ -476,7 +557,7 @@ fn playback_details(status: &Status, locale: Locale) -> String {
         Some(decoder) => trf(
             locale,
             "hardware decoding ({decoder})",
-            &[("decoder", decoder.clone())],
+            &[("decoder", decoder)],
         ),
         None => tr(locale, "software decoding").into_owned(),
     });
@@ -484,178 +565,4 @@ fn playback_details(status: &Status, locale: Locale) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use youtfast_core::model::Video;
-
-    fn collect_texts(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
-        match shape {
-            egui::Shape::Text(text) => {
-                out.push((
-                    text.galley.text().to_owned(),
-                    Rect::from_min_size(text.pos, text.galley.size()),
-                ));
-            }
-            egui::Shape::Vec(shapes) => {
-                for child in shapes {
-                    collect_texts(child, out);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn draw_speed_menu(
-        ctx: &egui::Context,
-        state: &mut State,
-        status: &Status,
-        live: bool,
-        events: Vec<egui::Event>,
-    ) -> (Vec<Action>, Vec<(String, Rect)>) {
-        let video = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
-        let mut actions = Vec::new();
-        let mut texts = Vec::new();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(video),
-                events,
-                ..Default::default()
-            },
-            |ui| {
-                menu(ui, video, state, status, live, &mut actions);
-            },
-        );
-        for shape in &output.shapes {
-            collect_texts(&shape.shape, &mut texts);
-        }
-        output.textures_delta.clear();
-        (actions, texts)
-    }
-
-    fn click_speed_menu(
-        ctx: &egui::Context,
-        state: &mut State,
-        status: &Status,
-        pos: egui::Pos2,
-    ) -> Vec<Action> {
-        let mut all_actions = Vec::new();
-        for pressed in [true, false] {
-            let (actions, _) = draw_speed_menu(
-                ctx,
-                state,
-                status,
-                false,
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-            all_actions.extend(actions);
-        }
-        all_actions
-    }
-
-    #[test]
-    fn speed_menu_toggles_remember_for_channel_and_picks_speed() {
-        let ctx = egui::Context::default();
-        theme::install_fonts(&ctx);
-        let mut video = Video::from_id("aaaaaaaaaaa".into());
-        video.channel_id = Some("UC_channel".into());
-        let mut state = State {
-            watching: Some(video),
-            player_menu: PlayerMenu::Speed,
-            ..State::default()
-        };
-        let status = Status {
-            speed: 1.5,
-            ..Status::default()
-        };
-
-        // Run two frames so egui's foreground Area settles its size and paints.
-        let mut texts = Vec::new();
-        for _ in 0..2 {
-            texts = draw_speed_menu(&ctx, &mut state, &status, false, Vec::new()).1;
-        }
-        let switch_rect = texts
-            .iter()
-            .find(|(text, _)| text == "Remember for this channel")
-            .unwrap_or_else(|| panic!("channel remember switch should be drawn; got: {texts:?}"))
-            .1;
-        let actions = click_speed_menu(&ctx, &mut state, &status, switch_rect.center());
-        assert_eq!(actions, [Action::SetRememberChannelSpeed(true)]);
-        // Toggling the switch keeps the speed menu open so a preset can be picked next.
-        assert_eq!(state.player_menu, PlayerMenu::Speed);
-
-        let speed_rect = texts
-            .iter()
-            .find(|(text, _)| text == "1.75×")
-            .expect("1.75x option should be drawn")
-            .1;
-        let actions = click_speed_menu(&ctx, &mut state, &status, speed_rect.center());
-        assert_eq!(actions, [Action::SetSpeed(1.75)]);
-        assert_eq!(state.player_menu, PlayerMenu::Closed);
-    }
-
-    #[test]
-    fn speed_menu_hides_channel_switch_without_channel_or_when_live() {
-        let ctx = egui::Context::default();
-        theme::install_fonts(&ctx);
-        let status = Status::default();
-
-        let mut no_channel = State {
-            watching: Some(Video::from_id("aaaaaaaaaaa".into())),
-            player_menu: PlayerMenu::Speed,
-            ..State::default()
-        };
-        let mut texts = Vec::new();
-        for _ in 0..2 {
-            texts = draw_speed_menu(&ctx, &mut no_channel, &status, false, Vec::new()).1;
-        }
-        assert!(texts.iter().any(|(text, _)| text == "Playback speed"));
-        assert!(
-            !texts
-                .iter()
-                .any(|(text, _)| text == "Remember for this channel")
-        );
-
-        let mut video = Video::from_id("aaaaaaaaaaa".into());
-        video.channel_id = Some("UC_channel".into());
-        video.live = true;
-        let behind_live = Status {
-            duration: 1000.0,
-            position: 100.0,
-            ..Status::default()
-        };
-        let mut live = State {
-            watching: Some(video),
-            player_menu: PlayerMenu::Speed,
-            ..State::default()
-        };
-        let mut texts = Vec::new();
-        for _ in 0..2 {
-            texts = draw_speed_menu(&ctx, &mut live, &behind_live, true, Vec::new()).1;
-        }
-        assert!(texts.iter().any(|(text, _)| text == "Playback speed"));
-        assert!(
-            !texts
-                .iter()
-                .any(|(text, _)| text == "Remember for this channel")
-        );
-
-        let at_edge = Status {
-            duration: 1000.0,
-            position: 990.0,
-            ..Status::default()
-        };
-        for _ in 0..2 {
-            texts = draw_speed_menu(&ctx, &mut live, &at_edge, true, Vec::new()).1;
-        }
-        assert_eq!(live.player_menu, PlayerMenu::Main);
-        assert!(!texts.iter().any(|(text, _)| text == "Playback speed"));
-    }
-}
+mod tests;

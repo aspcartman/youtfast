@@ -55,6 +55,17 @@ cargo run --locked --release -- "rust egui"                      # or search
 | Alt+← / →; botones atrás / adelante del ratón | Navegar atrás / adelante (teclas Alt en Linux/Windows) |
 | Ctrl/Cmd+R | Actualizar la página actual |
 | Esc | Cerrar un menú/la ayuda/una cuenta atrás, salir de pantalla completa o volver atrás |
+| Ctrl/Cmd+L, Ctrl/Cmd+F, Tab, F1 | Seleccionar la búsqueda, enfocar un filtro visible, completar la sugerencia resaltada, mostrar atajos |
+| Cmd+[ / Cmd+] | Atrás / adelante en macOS |
+| PageUp / PageDown, Home / End | Desplazarse por página, ir a los extremos en páginas sin lista ni reproductor |
+| Ctrl/Cmd+T, Ctrl/Cmd+Shift+T, Ctrl/Cmd+1–9, Ctrl/Cmd+W | Nueva pestaña, reabrir el último vídeo, elegir por número, cerrar |
+| J / K, ← / → | Filas y columnas. H/L cambian pestañas del canal o se mueven horizontalmente en otras cuadrículas |
+| Ctrl/Cmd+Enter, Q, W, X | En el vídeo enfocado, abrir pestaña, añadir a la cola, alternar Ver más tarde, seleccionar |
+| S, =, Enter, Shift+Esc | Saltar segmento disponible, restablecer velocidad, reproducir durante la cuenta atrás, cerrar minirreproductor |
+
+La paleta también encuentra canales, pestañas y listas locales. Sin resultados, usa Ctrl/Cmd+Enter para buscar explícitamente en YouTube. Arrastra las pestañas para ordenarlas o haz clic derecho para ver opciones. Reabrir recupera solo el vídeo en la misma sesión de cuenta, con la reanudación habitual.
+
+Mantén Espacio durante la reproducción para 2× temporal. Usa la rueda sobre el volumen o en pantalla completa. En PiP usa M, flechas, J/L, P para volver o Esc para cerrar. Al transmitir, Enter envía el campo activo y Esc cierra la ventana. Borrar el historial, la cola, los vídeos ocultos o las velocidades por canal requiere confirmación.
 
 Los campos de texto y los menús conservan sus propias teclas. Los botones enfocados
 se quedan con el Espacio, y un control de volumen enfocado conserva sus teclas de
@@ -122,11 +133,16 @@ directamente a `dearrow-thumb.ajay.app` y vuelven a la miniatura de YouTube cuan
 no están disponibles. Todas las respuestas y miniaturas de DeArrow permanecen
 solo en una caché limitada en memoria y nunca se guardan en el disco.
 
-Configuración → Reproducción → Búfer de vídeo elige entre la caché estándar del
-demuxer de mpv (**Grande — 150 MiB / 50 MiB**, la predeterminada, que almacena varios
-minutos por adelantado para conexiones inestables y búsquedas instantáneas) y
-**Pequeño — 50 MiB / 20 MiB** (para mantener el uso de RAM en torno a ~200 MB y
-gastar menos datos al saltar vídeos pronto).
+Configuración → Reproducción → Búfer de vídeo elige entre dos límites de caché del
+demuxer: **Grande — hasta 60 s (150 / 50 MiB)** (la predeterminada, que almacena
+hasta 60 segundos por adelantado para conexiones inestables y saltos cercanos
+rápidos) y **Pequeño — hasta 30 s (50 / 20 MiB)** (para reducir el uso de RAM y
+datos al saltar vídeos pronto).
+Estos valores son máximos. El reproductor adapta el búfer a la resolución y a
+la tasa de bits, y vuelve a los límites elegidos durante un minuto cada vez que
+se interrumpe la reproducción. Hasta dos vídeos inactivos permanecen cargados
+durante cinco minutos. Si queda poca memoria, se liberan antes, junto con las
+miniaturas fuera de la vista; volver a un vídeo liberado tarda más.
 El modo solo audio (`Shift+A` o el botón de los auriculares en los controles del
 reproductor) transmite y decodifica
 solo la pista de audio (`ba/b` y `vid=no`) del vídeo actual, y vuelve al vídeo
@@ -472,6 +488,11 @@ respuestas privadas del mismo lote pendiente. No se escribe ninguna caché del
 cliente en disco; solo la entrada del depósito de claves de la cuenta seleccionada
 puede restaurar su sesión.
 
+**Quitar** cierra inmediatamente la sesión de la cuenta actual y la
+mantiene en la lista hasta que el gestor de credenciales confirme que se ha
+eliminado su sesión. Si el gestor falla, la cuenta sigue en la lista y puedes
+volver a pulsar **Quitar**.
+
 Los registros usan categorías de diagnóstico fijas en lugar de nombres de cuenta, IDs
 de vídeo, perfiles del navegador, URL o texto de errores externos. Esta ocultación
 también se aplica a las dependencias y a `--verbose` / `RUST_LOG`; un registro más
@@ -653,6 +674,103 @@ nuevas al iniciar y cada 12 horas mientras esté abierto:
   notifican y ofrecen copiar el comando con un clic en Configuración → Información.
 - **Las versiones mayores (`x.0.0`)** nunca se instalan automáticamente; requieren
   pulsar el botón **Actualizar** en la app para confirmar e instalar la versión.
+
+## Descargas
+
+Las descargas están desactivadas de forma predeterminada. Abre **Configuración
+→ Descargas** y activa **Activar descargas**; la primera vez, YouTFast muestra
+un aviso único que recuerda descargar solo contenido que tengas derecho a
+conservar (tus propios vídeos, contenido Creative Commons o de dominio público)
+y que los términos de YouTube no permiten descargar otro contenido. Al pulsar
+**Entiendo** se activa la función. Desactivarla más adelante pausa las
+transferencias activas y en cola sin eliminar los registros ni los archivos
+guardados.
+
+Las descargas siempre se ejecutan sin iniciar sesión mediante `yt-dlp` con
+`--ignore-config`, de modo que nunca se usan cookies de cuenta ni archivos
+externos de configuración de `yt-dlp`.
+
+- **Iniciar una descarga**: pulsa **Descargar** junto a **Guardar** en una
+  página de reproducción para elegir un formato (**Mejor hasta 1080p**, **Mejor
+  hasta 720p**, **Mejor hasta 480p**, **360p (archivo único)** o **Solo
+  audio**), o elige **Descargar** en el menú contextual de una tarjeta de vídeo
+  (usa la **Calidad predeterminada**). También puedes ejecutar **Descargar este
+  vídeo** desde la paleta de comandos.
+- **Descargas por lotes**: las listas de reproducción, **Ver más tarde** y la
+  pestaña **Vídeos** de un canal muestran **Descargar todo (N)** cuando las
+  descargas están activadas; omite vídeos ya descargados o en cola y limita cada
+  lote a 200 vídeos con un diálogo de confirmación.
+- **Selección múltiple en listas de vídeos**: las listas de vídeos (resultados
+  de búsqueda, listas de reproducción, pestaña **Vídeos** de un canal, **Ver más
+  tarde**, **Me gusta**, **Historial**, **Inicio** y **Suscripciones**) ofrecen
+  el botón **Seleccionar**. En modo de selección, las tarjetas muestran casillas
+  en lugar de abrir el vídeo: un clic alterna una tarjeta, Mayús+clic selecciona
+  un rango, `Ctrl+A` (`Cmd+A` en macOS) selecciona todas las filas cargadas y
+  `Esc` sale del modo de selección. La barra superior de selección ofrece
+  **Descargar** (cuando las descargas están activadas, usando el mismo diálogo
+  de confirmación de 200 vídeos), **Añadir a la cola**, **Ver más tarde** y
+  **Borrar**.
+- **ffmpeg**: combinar flujos separados de vídeo y audio (480p, 720p y 1080p,
+  guardados como MP4 cuando los flujos lo permiten o MKV en caso contrario)
+  requiere `ffmpeg` en `PATH`. YouTFast comprueba `yt-dlp` y `ffmpeg` en
+  **Configuración → Descargas → Herramientas necesarias**. Cuando falta
+  `ffmpeg`, solo se ofrecen **360p (archivo único)** y **Solo audio**.
+- **Subtítulos y capítulos**: cuando `ffmpeg` está disponible, YouTFast incrusta
+  los capítulos del vídeo automáticamente. Activar **Guardar subtítulos**
+  (desactivado por defecto en **Configuración → Descargas**) también descarga
+  subtítulos en los idiomas del reproductor y la pista original: con `ffmpeg` se
+  incrustan en el archivo de vídeo; sin `ffmpeg` se guardan junto al vídeo como
+  archivos `.vtt`, se cargan automáticamente en la reproducción sin conexión y
+  se eliminan junto con el vídeo al elegir **Eliminar archivo**.
+- **Cola y límites**: YouTFast ejecuta **Descargas simultáneas** (1 por
+  defecto, configurable de 1 a 3), espacia los inicios consecutivos entre 2 y 6
+  segundos y comparte la pausa de solicitudes de YouTube. **Límite de
+  velocidad** (**Desactivado** por defecto, o **1 MB/s**, **2 MB/s**, **5
+  MB/s**, **10 MB/s** en **Configuración → Descargas**) limita el ancho de banda
+  total dividido entre descargas simultáneas y se aplica a las descargas
+  iniciadas después. Si YouTube limita las solicitudes, las transferencias pasan
+  a **Esperando a YouTube** y se reanudan cuando el circuito está listo (o pulsa
+  **Intentar ahora** tras la espera). Las descargas en cola se reanudan
+  automáticamente tras reiniciar; las pausadas conservan sus archivos parciales
+  hasta reanudarlas, mientras que cancelar elimina los archivos parciales.
+  **Notificar al finalizar** (activado por defecto) muestra una notificación de
+  escritorio al terminar cada descarga.
+- **Indicador y página Descargas**: la barra superior muestra un indicador con
+  anillo de progreso, contador activo, estado de advertencia al esperar a
+  YouTube y punto de finalización. Al pulsarlo se abre un menú emergente
+  compacto (hasta 5 elementos) con **Pausar todo** / **Reanudar todo** y **Ver
+  todas las descargas**. La página **Descargas** (también en la barra lateral
+  cuando está activada y en la paleta de comandos) agrupa los elementos en
+  **Descargando**, **En cola**, **En pausa**, **Completados**, **Fallidos** y
+  **Eliminando…**, con acciones para **Pausar**, **Reanudar**, **Quitar**, **Reintentar**,
+  **Ver**, **Mostrar en la carpeta**, **Quitar de la lista** o **Eliminar
+  archivo**. Los elementos en cola pueden reordenarse con **Subir**, **Bajar**,
+  **Mover al principio** o arrastrando y soltando, sin afectar a las
+  transferencias activas.
+  **Quitar de la lista** conserva los archivos de una descarga completada.
+  **Eliminar archivo** borra el vídeo o audio, los subtítulos guardados y la
+  miniatura. **Quitar** en una descarga sin completar la detiene y elimina sus
+  archivos parciales y los que ya se hayan guardado. **Limpiar completados**
+  pide confirmar el número de descargas que se van a eliminar. Cada elemento
+  sigue en la lista hasta que se borren sus archivos. Si falla el borrado, el
+  elemento sigue disponible para volver a intentarlo.
+- **Reproducción sin conexión**: abrir un vídeo descargado en cualquier parte de
+  la aplicación reproduce el archivo local directamente sin `yt-dlp` ni
+  solicitudes de red (el menú de calidad del reproductor se oculta para archivos
+  locales). Sin conexión, la página de reproducción muestra los metadados
+  guardados (descripción, capítulos, fecha y visualizaciones) con la nota **Sin
+  conexión: mostrando detalles guardados**, y las miniaturas recurren a la copia
+  local guardada.
+- **Dónde se guardan los archivos**: los archivos multimedia se guardan por
+  defecto en la carpeta Vídeos del sistema dentro de `YouTFast` (se puede
+  cambiar en **Configuración → Descargas → Carpeta de descargas**). Los
+  registros de la cola (hasta 500 entradas) se guardan en `downloads.json`, las
+  miniaturas en `<data>/downloads/thumbnails/` y los archivos parciales en
+  curso en `<cache>/downloads/partial/<id>/`.
+- **Flatpak**: el entorno aislado de Flatpak concede acceso de escritura solo a
+  `xdg-videos/YouTFast` (`--filesystem=xdg-videos/YouTFast:create`) y no incluye
+  la CLI de `ffmpeg`, por lo que las instalaciones Flatpak ofrecen **360p
+  (archivo único)** y **Solo audio**.
 
 ## Ayuda
 

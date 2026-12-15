@@ -97,19 +97,19 @@ stay local. [Read about accounts and stored data](docs/user-guide.md#your-librar
 ## Lighter than a website in a window
 
 Many "YouTube desktop apps" are the website inside Electron. Measured on one
-Linux laptop with the same search results (`"blender open movie"`) and 1080p
-playback of *Spring*, full screen, signed out
-([method, all runs and caveats](docs/benchmarks.md)):
+Linux desktop (median of 5 alternating runs) with the same search results
+(`"blender open movie"`) and 1080p playback of *Spring*, full screen, signed out
+([method, all runs, 0.7.0 comparison and caveats](docs/benchmarks.md)):
 
-| | YouTFast 0.7.0 | Electron 44 + youtube.com |
+| | YouTFast 0.13.0 | Electron 44 + youtube.com |
 |---|---:|---:|
-| Search: memory (PSS, all processes) | **136 MiB** | 662 MiB |
-| Search: CPU while idle | **0.0%** | 5.6% of a core |
-| Playback (1080p): memory | **206 MiB** | 625 MiB |
-| Playback (1080p): CPU | **13.9%** | 41.2% of a core |
+| Search: memory (PSS, all processes) | **87 MiB** | 650 MiB |
+| Search: CPU while idle | **0.0%** | 2.0% of a core |
+| Playback (1080p): memory | **143 MiB** | 651 MiB |
+| Playback (1080p): CPU | **5.2%** | 15.2% of a core |
 | Processes | **1** | 8 |
-| First window on screen | **0.5 s** | 0.7 s |
-| On disk | **29 MB** (13 MB download) | 316 MB (301 MiB) runtime alone |
+| First window on screen | **0.11 s** | 0.30 s |
+| On disk | **34 MB** (16 MB download) | 319 MB (304 MiB) runtime alone |
 
 Numbers from other machines are welcome.
 

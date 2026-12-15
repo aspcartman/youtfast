@@ -21,6 +21,8 @@ pub struct VideoTabs<C = ()> {
     /// tab goes through `open`, so it clears too. Background `add` and closing
     /// other tabs leave it alone.
     new_tab_pending: bool,
+    // Only metadata, never a snapshot with streams or private watch state.
+    last_closed: Option<Video>,
 }
 
 impl<C> Default for VideoTabs<C> {
@@ -29,6 +31,7 @@ impl<C> Default for VideoTabs<C> {
             tabs: Vec::new(),
             active: None,
             new_tab_pending: false,
+            last_closed: None,
         }
     }
 }
@@ -130,21 +133,32 @@ impl<C> VideoTabs<C> {
             && (self.new_tab_pending || self.video(id).is_some())
     }
 
-    /// Moves the tab of `id` to `index` (clamped), the others keeping their
-    /// order: dragging a tab in the sidebar.
-    pub fn move_to(&mut self, id: &str, index: usize) {
-        let Some(from) = self.tabs.iter().position(|tab| tab.video.id == id) else {
-            return;
-        };
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(index.min(self.tabs.len()), tab);
+    /// Move the entire tab, including its stashed playback context.
+    pub fn move_to(&mut self, id: &str, target: &str) {
+        let index = |id: &str| self.tabs.iter().position(|tab| tab.video.id == id);
+        if let (Some(from), Some(to)) = (index(id), index(target)) {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+        }
+    }
+
+    pub fn forget_closed(&mut self) {
+        self.last_closed = None;
+    }
+
+    /// Reinsert a closed tab before selecting it so the current one survives.
+    pub fn reopen(&mut self) -> Option<String> {
+        let video = self.last_closed.take()?;
+        let id = video.id.clone();
+        self.add(video);
+        Some(id)
     }
 
     pub fn close(&mut self, id: &str) {
         let Some(index) = self.tabs.iter().position(|tab| tab.video.id == id) else {
             return;
         };
-        self.tabs.remove(index);
+        self.last_closed = Some(self.tabs.remove(index).video);
         if self.tabs.is_empty() {
             self.new_tab_pending = false;
         }
@@ -162,28 +176,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn move_to_reorders_and_keeps_the_active_tab() {
-        let mut tabs = VideoTabs::<()>::default();
-        let order = |tabs: &VideoTabs<()>| tabs.videos().map(|v| v.id.clone()).collect::<Vec<_>>();
-        for id in ["a", "b", "c", "d"] {
-            tabs.add(Video::from_id(id.into()));
-        }
-        assert_eq!(order(&tabs), ["d", "c", "b", "a"]);
-        // Back to a, b, c, d so the moves below read plainly.
-        tabs.move_to("a", 0);
-        tabs.move_to("b", 1);
-        tabs.move_to("c", 2);
-        assert_eq!(order(&tabs), ["a", "b", "c", "d"]);
-        tabs.open(Video::from_id("b".into()));
-        tabs.move_to("a", 2);
-        assert_eq!(order(&tabs), ["b", "c", "a", "d"]);
-        tabs.move_to("d", 0);
-        assert_eq!(order(&tabs), ["d", "b", "c", "a"]);
-        tabs.move_to("b", 99);
-        assert_eq!(order(&tabs), ["d", "c", "a", "b"]);
-        tabs.move_to("missing", 0);
-        assert_eq!(order(&tabs), ["d", "c", "a", "b"]);
-        assert_eq!(tabs.active(), Some("b"));
+    fn moving_a_tab_preserves_selection_and_context() {
+        let mut tabs = VideoTabs::default();
+        tabs.open(Video::from_id("a".into()));
+        tabs.add(Video::from_id("b".into()));
+        tabs.stash("b", 42);
+        // A new tab goes on top: b, a.
+        tabs.move_to("b", "a");
+        assert_eq!(tabs.videos().next().unwrap().id, "a");
+        assert_eq!(tabs.active(), Some("a"));
+        assert_eq!(tabs.take_context("b"), Some(42));
+    }
+
+    #[test]
+    fn reopen_preserves_the_current_tab_and_drops_private_context() {
+        let mut tabs = VideoTabs::default();
+        tabs.open(Video::from_id("a".into()));
+        tabs.add(Video::from_id("b".into()));
+        tabs.stash("b", "private");
+        tabs.close("b");
+        assert_eq!(tabs.reopen().as_deref(), Some("b"));
+        assert_eq!(tabs.active(), Some("a"));
+        assert_eq!(tabs.take_context("b"), None);
+        assert_eq!(tabs.reopen(), None);
+        tabs.close("a");
+        tabs.forget_closed();
+        assert_eq!(tabs.reopen(), None);
     }
 
     #[test]

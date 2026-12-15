@@ -275,6 +275,34 @@ end
                     self.assertEqual(downloaded, ["https://example.invalid/plain-1.0.tar.gz"])
                     self.assertTrue((output / "downloads/upstream/plain--plain-1.0.tar.gz").is_file())
 
+    def test_macos_notices_use_verified_source_files_and_reject_missing_texts(self):
+        archive = self.root / "glib.tar.gz"
+        license_bytes = b"Synthetic upstream license text"
+        with tarfile.open(archive, "w:gz") as source:
+            alias = tarfile.TarInfo("glib-1.0/COPYING")
+            alias.type = tarfile.SYMTYPE
+            alias.linkname = "LICENSES/LGPL-2.1-or-later.txt"
+            source.addfile(alias)
+            for name in ("glib-1.0/LICENSES/LGPL-2.1-or-later.txt",
+                         "glib-1.0/README.md", "glib-1.0/LICENSES/../../escaped.txt"):
+                member = tarfile.TarInfo(name)
+                member.size = len(license_bytes)
+                source.addfile(member, io.BytesIO(license_bytes))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        destination = self.root / "notices" / "glib"
+        required = native_sources.MACOS_SOURCE_NOTICES["glib"]
+        with self.assertRaisesRegex(ValueError, "Source digest mismatch"):
+            native_sources.copy_macos_source_notices(archive, "0" * 64, destination, required)
+        self.assertFalse(destination.exists())
+        native_sources.copy_macos_source_notices(archive, digest, destination, required)
+        self.assertEqual({p.relative_to(self.root).as_posix(): p.read_bytes()
+                          for p in self.root.rglob("*") if p.is_file() and p != archive},
+                         {"notices/glib/COPYING": license_bytes,
+                          "notices/glib/LICENSES/LGPL-2.1-or-later.txt": license_bytes})
+        with self.assertRaisesRegex(ValueError, "Missing upstream notices for libunibreak: LICENCE"):
+            native_sources.copy_macos_source_notices(
+                archive, digest, self.root / "libunibreak", native_sources.MACOS_SOURCE_NOTICES["libunibreak"])
+
     def test_checked_download_rejects_insecure_urls(self):
         for url in ["http://example.com/source.tar.gz", "https://user:secret@example.com/source.tar.gz"]:
             with self.subTest(url=url), self.assertRaises(ValueError):

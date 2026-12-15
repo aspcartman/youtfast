@@ -8,10 +8,28 @@ are the distribution record.
 
 ## [Unreleased]
 
+### Added
+
+- Press F1 for shortcuts covering search, grid navigation, video tabs and playback.
+  Drag tabs to reorder them or reopen the last closed video with Ctrl/Cmd+Shift+T.
+- Find subscriptions, playlists and open tabs in the command palette. If nothing
+  matches, Ctrl/Cmd+Enter explicitly searches YouTube.
+- Hold Space for temporary 2× playback. Seek and mute in the mini player and
+  picture-in-picture window, or use the wheel over volume controls or in full screen.
+
 ### Changed
 
+- Adapt playback buffers to resolution and bitrate, shrink the buffers of paused
+  inactive players and reclaim offscreen images and warm playback under memory
+  pressure. Decode JPEG and PNG thumbnails off the interface thread, cancel
+  obsolete queued downloads, including DeArrow thumbnails, and render directly
+  to an unobstructed full-window video surface while the interface is idle.
+- Public downloads (thumbnails, DeArrow, SponsorBlock, updates) use the same HTTP
+  library as InnerTube, through clients kept separate from the signed-in one.
+  Interface icons are rasterized at build time and the command line no longer
+  needs an argument-parsing library, which removes `ureq`, `clap` and the
+  runtime SVG renderer from release builds.
 - **New video tabs open at the top** of the sidebar's Tabs section instead of at its end, so the latest one is the first row.
-
 - **Sidebar selection strip glides**: moving to another page slides the red strip from the old row to the new one with an ease-out, instead of fading out in one place and in at the other.
 - **Sidebar selection strip** sits against the window's left edge, outside the current row's highlight, instead of inside it.
 - **Sidebar has no side margin**: its scrollbar sits at the sidebar's edge instead of inside it, and the rows inset their own highlight.
@@ -28,7 +46,9 @@ are the distribution record.
 - **Smooth scrolling while a video plays**: mpv no longer holds the interface thread until each video frame's display time (about 13 ms per frame at 60 fps), and on macOS the copy of each frame for Metal is fenced instead of waited for with `glFinish`; drawing the video now costs the interface under 1 ms per frame at p90.
 - **macOS**: the app adds Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` to its own `PATH` at startup, so yt-dlp is found when launched from the Dock or Finder even when Launch Services ignores `Info.plist`'s `LSEnvironment`.
 - **Video tabs** moved from the strip above the page into a Tabs section of the sidebar, between the views and the subscribed channels; the whole sidebar now scrolls as one list instead of only its channels.
-- **Video tabs** keep watch-page state (details, bounded comments and replies, SponsorBlock segments, scroll offset, exact playback position, pause state, audio-only mode and manual speed) across tab switches, hold up to two recently used inactive tabs warm in a bounded `K = 3` LRU pool with shrunk buffers and a five-minute idle timeout for instant switching, and reuse in-memory direct stream URLs (with automatic `yt-dlp` fallback) when returning to older cold tabs.
+- Escape goes back while browsing with the mini player. Shift+Esc closes it.
+- Clearing device history, the queue, hidden videos or saved channel speeds asks
+  for confirmation. Video cards share actions across both menus.
 
 ### Fixed
 
@@ -36,6 +56,52 @@ are the distribution record.
 - **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
 - **Paste and copy in text fields**: the window's clipboard support was not built in, so Cmd/Ctrl+V pasted nothing into the search field.
 - **macOS**: launching no longer shows a "Where is use_default?" application picker; YouTFast names itself as the notifying application before its first notification.
+- History sync options, history search and video tab shortcuts no longer fall
+  back to English in German, Spanish, French and Italian.
+- Long comment threads now keep a bounded number of row measurements in memory.
+
+## [0.13.1] - 2026-12-09
+
+### Changed
+
+- The player uses less memory and does less work when video is offscreen,
+  in audio-only mode or in an inactive tab. When you return to a paused
+  video, its picture redraws without restarting playback.
+- Playback now buffers up to 60 seconds ahead in Standard mode and 30
+  seconds in Compact mode, subject to the existing memory limits. Skipping
+  away from a video sooner can leave less unused data downloaded.
+
+### Fixed
+
+- **Delete file** and **Remove** keep the download in the list until all its
+  files are deleted. **Clear finished** asks for confirmation and deletes the
+  files of the selected finished downloads. A failed deletion stays available
+  to retry.
+- **Remove** keeps the account listed until the keyring confirms deletion.
+  Removing the active account signs it out immediately, and new accounts
+  keep their own keyring identities even after a failed sign-in.
+
+### Security
+
+- Updated `serde_json` to 1.0.157 for [RUSTSEC-2026-0649](https://rustsec.org/advisories/RUSTSEC-2026-0649)
+  and [RUSTSEC-2026-0650](https://rustsec.org/advisories/RUSTSEC-2026-0650).
+  YouTFast does not enable the `raw_value` feature the affected code needs.
+
+## [0.13.0] - 2026-12-06
+
+### Added
+
+- **Video downloads** (off by default under **Settings → Downloads**, gated by a one-time notice): signed-out `yt-dlp` downloads (`--ignore-config`, never using account cookies) from the watch page (**Download** quality menu), video card context menu, command palette, and **Download all (N)** on playlists, **Watch later**, and channel **Videos** tabs (deduplicated, skipping live and upcoming streams, capped at 200 per batch with confirmation). Includes a backend queue (1–3 simultaneous downloads, 2–6 s start spacing, shared YouTube request-pause circuit, pause/resume/cancel/retry, restart resume, off-thread completion notifications), queue reordering (**Move up**, **Move down**, **Move to top**, and drag-and-drop on queued items), optional **Speed limit** (1/2/5/10 MB/s divided across simultaneous downloads), `ffmpeg` detection (falling back to **360p (single file)** and **Audio only** when missing), embedded chapters with `ffmpeg`, optional **Save subtitles** (embedded with `ffmpeg` or saved as sidecar `.vtt` files loaded during offline playback and deleted with **Delete file**), top-bar progress ring and popover, virtualized **Downloads** page, and offline local playback via `libmpv` with saved metadata and thumbnail fallback.
+- **Multi-select in video lists**: **Select** toggle in video listings (search results, playlists, channel **Videos**, **Watch later**, **Liked**, **History**, **Home**, and **Subscriptions**) with card checkboxes, Shift+click range selection, `Ctrl+A`/`Cmd+A` select all, `Esc` exit, and a top selection bar for **Download** (when enabled, with 200-video confirmation), **Add to queue**, **Watch later**, and **Clear**.
+
+### Changed
+
+- **Video tabs** keep watch-page state (details, bounded comments and replies, SponsorBlock segments, scroll offset, exact playback position, pause state, audio-only mode and manual speed) across tab switches, hold up to two recently used inactive tabs warm in a bounded `K = 3` LRU pool with shrunk buffers and a five-minute idle timeout for instant switching, and reuse in-memory direct stream URLs (with automatic `yt-dlp` fallback) when returning to older cold tabs.
+- **Large libraries** take less work to draw: Subscriptions, Watch later, History, channel **Videos** and the command palette spend less CPU time per frame and allocate far less. Subscription and Watch later checks no longer scan the whole library, the thumbnail cache no longer re-reads its folder to make room, and an idle device sync no longer rewrites the library file.
+
+### Security
+
+- Updated `rustix` to 1.1.6 for [RUSTSEC-2026-0486](https://rustsec.org/advisories/RUSTSEC-2026-0486). YouTFast does not call the affected extended-attribute functions.
 
 ## [0.12.0] - 2026-12-01
 
@@ -591,7 +657,9 @@ macOS Apple Silicon. Interactive Windows/macOS qualification is still pending.
 These exclusions are scope decisions, not completed features promised for a
 specific next version. See [ROADMAP.md](ROADMAP.md) for follow-up gates.
 
-[Unreleased]: https://github.com/bcosta19/youtfast/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/bcosta19/youtfast/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/bcosta19/youtfast/compare/v0.13.0...v0.13.1
+[0.13.0]: https://github.com/bcosta19/youtfast/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/bcosta19/youtfast/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/bcosta19/youtfast/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/bcosta19/youtfast/compare/v0.9.1...v0.10.0

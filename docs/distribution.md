@@ -80,6 +80,12 @@ metadata/screenshots, lint, runtime tests and submission review. Follow
 [Flathub's submission procedure](https://docs.flathub.org/docs/for-app-authors/submission)
 and its linked requirements/policies at submission time.
 
+The `.Sources` bundle contains the build manifest and its pinned inputs,
+including the upstream Deno and EJS binaries and their matching source
+archives. It does not replace the separate YouTFast source archive or the
+Freedesktop runtime's source distribution. See
+[third-party notices](../THIRD_PARTY_NOTICES.md) for what's included.
+
 ## Arch
 
 See [Arch maintenance](../packaging/arch/README.md) for recipe generation,
@@ -90,6 +96,11 @@ pacman repositories. Do not advertise `pacman -S youtfast` without an actual
 configured binary repository.
 
 ## Required clean-machine QA
+
+This checklist defines interactive qualification. A maintainer-approved
+[patch-release exception](../RELEASING.md#platform-review) can defer some
+interactive checks, not the package, source or platform review. An omitted
+check is not a pass.
 
 Record candidate run URL, digest, OS version/architecture and outcome in the
 draft review. Test the extracted/installed artifact, not the build directory.

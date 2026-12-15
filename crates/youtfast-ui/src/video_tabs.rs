@@ -42,8 +42,14 @@ pub(super) fn sidebar_section(
         let gap = rows.iter().filter(|row| row.center().y < pointer.y).count();
         if released {
             let to = if gap > from { gap - 1 } else { gap };
-            if to != from {
-                actions.push(Action::MoveVideoTab(id, to));
+            // The tab takes the place of the one now at `to`.
+            if to != from
+                && let Some(target) = state.video_tabs.videos().nth(to)
+            {
+                actions.push(Action::MoveVideoTab {
+                    id,
+                    target: target.id.clone(),
+                });
             }
         } else {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -151,6 +157,25 @@ fn video_tab(
     } else if response.clicked() && !close_hovered {
         actions.push(Action::SelectVideoTab(id.to_owned()));
     }
+    response.context_menu(|ui| {
+        if ui.button(tr(locale, "Copy link").as_ref()).clicked() {
+            actions.push(Action::CopyLink(video.url()));
+            ui.close();
+        }
+        if state.video_tabs.videos().nth(1).is_some()
+            && ui.button(tr(locale, "Close other tabs").as_ref()).clicked()
+        {
+            // Close the playing tab last to avoid starting intermediate videos.
+            let mut others: Vec<_> = state.video_tabs.videos().filter(|v| v.id != id).collect();
+            others.sort_by_key(|v| state.video_tabs.active() == Some(v.id.as_str()));
+            actions.extend(
+                others
+                    .into_iter()
+                    .map(|v| Action::CloseVideoTab(v.id.clone())),
+            );
+            ui.close();
+        }
+    });
     // Open, the hint names a DeArrow title's original; on the rail the
     // row's own tooltip names the tab.
     if fold.open >= 0.5
@@ -160,7 +185,7 @@ fn video_tab(
         response.on_hover_text(trf(
             locale,
             "Original title: {title}",
-            &[("title", video.title.clone())],
+            &[("title", &video.title)],
         ))
     } else {
         response
@@ -299,7 +324,10 @@ mod tests {
         }
         assert_eq!(
             actions,
-            vec![Action::MoveVideoTab("first000000".into(), 2)]
+            vec![Action::MoveVideoTab {
+                id: "first000000".into(),
+                target: "third000000".into(),
+            }]
         );
     }
 

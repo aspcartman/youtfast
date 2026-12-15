@@ -99,19 +99,20 @@ Assistir mais tarde do dispositivo ficam locais. [Leia sobre contas e dados arma
 ## Mais leve que um site dentro de uma janela
 
 Muitos "apps desktop do YouTube" são o site dentro do Electron. Medido em um
-notebook Linux, com os mesmos resultados de pesquisa (`"blender open movie"`) e
-reprodução em 1080p de *Spring*, em tela cheia, sem conta conectada
-([método, todas as execuções e ressalvas](../../benchmarks.md)):
+desktop Linux (mediana de 5 execuções alternadas), com os mesmos resultados de
+pesquisa (`"blender open movie"`) e reprodução em 1080p de *Spring*, em tela
+cheia, sem conta conectada
+([método, todas as execuções, comparativo com a 0.7.0 e ressalvas](../../benchmarks.md)):
 
-| | YouTFast 0.7.0 | Electron 44 + youtube.com |
+| | YouTFast 0.13.0 | Electron 44 + youtube.com |
 |---|---:|---:|
-| Pesquisa: memória (PSS, todos os processos) | **136 MiB** | 662 MiB |
-| Pesquisa: CPU em repouso | **0,0%** | 5,6% de um núcleo |
-| Reprodução (1080p): memória | **206 MiB** | 625 MiB |
-| Reprodução (1080p): CPU | **13,9%** | 41,2% de um núcleo |
+| Pesquisa: memória (PSS, todos os processos) | **87 MiB** | 650 MiB |
+| Pesquisa: CPU em repouso | **0,0%** | 2,0% de um núcleo |
+| Reprodução (1080p): memória | **143 MiB** | 651 MiB |
+| Reprodução (1080p): CPU | **5,2%** | 15,2% de um núcleo |
 | Processos | **1** | 8 |
-| Primeira janela na tela | **0,5 s** | 0,7 s |
-| Em disco | **29 MB** (download de 13 MB) | 316 MB (301 MiB) só o runtime |
+| Primeira janela na tela | **0,11 s** | 0,30 s |
+| Em disco | **34 MB** (download de 16 MB) | 319 MB (304 MiB) só o runtime |
 
 Números de outras máquinas são bem-vindos.
 
