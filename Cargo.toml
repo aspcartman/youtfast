@@ -5,6 +5,7 @@ members = [
     "crates/youtfast-i18n",
     "crates/youtfast-mpv",
     "crates/youtfast-core",
+    "crates/youtfast-http",
     "crates/youtfast-appearance",
     "crates/youtfast-storage",
     "crates/youtfast-logic",
@@ -17,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.12.0"
+version = "0.13.1"
 edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-only"
@@ -29,6 +30,7 @@ publish = false
 youtfast-i18n = { path = "crates/youtfast-i18n" }
 youtfast-mpv = { path = "crates/youtfast-mpv" }
 youtfast-core = { path = "crates/youtfast-core" }
+youtfast-http = { path = "crates/youtfast-http" }
 youtfast-appearance = { path = "crates/youtfast-appearance" }
 youtfast-storage = { path = "crates/youtfast-storage" }
 youtfast-logic = { path = "crates/youtfast-logic" }
@@ -40,6 +42,7 @@ youtfast-app = { path = "crates/youtfast-app" }
 youtfast-ui = { path = "crates/youtfast-ui" }
 
 anyhow = "1"
+# Only the optional screenshot harness needs the full argument parser.
 clap = { version = "4.5", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -54,10 +57,10 @@ env_logger = "0.11"
 # Cmd/Ctrl+V pasted nothing.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "default_fonts", "links", "wayland", "x11", "persistence"] }
 egui = "0.38"
-# `http` fetches thumbnails from i.ytimg.com through egui's image loaders;
-# `file` answers the ones the disk cache already kept (crates/youtfast-youtube/src/thumbs.rs).
-# `svg` draws the icons.
-egui_extras = { version = "0.38", features = ["file", "http", "image", "svg"] }
+# Backend supplies bytes, including disk hits; egui only needs decoders.
+egui_extras = { version = "0.38", default-features = false, features = ["image"] }
+# Rasterize the static white icon set at build time, not on the interface thread.
+resvg = { version = "0.45", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 # macOS: mpv renders into an IOSurface that Metal shows as wgpu texture
 # (crates/youtfast-mpv/src/render/metal.rs). The versions wgpu-hal already
@@ -71,12 +74,16 @@ raw-window-handle = "0.6"
 # The backend runtime: yt-dlp runs as a child process off the UI thread.
 # `time` bounds credential-store calls; a locked keyring must not hang.
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "process", "io-util", "time", "net"] }
+# Already in the tree through zbus, tempfile and the Wayland client: on Unix,
+# stopping a download signals yt-dlp's whole process group, so the ffmpeg
+# merge it started and a one-file build's real downloader stop with it.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 # Native discovery of YouTube DIAL TVs, including Samsung AirPlay adverts.
-mdns-sd = { version = "0.21.6", default-features = false, features = ["async"] }
+mdns-sd = { version = "0.22.0", default-features = false, features = ["async"] }
 # Already in the tree through mdns-sd: per-interface SSDP searches.
 if-addrs = "0.15"
 socket2 = "0.6"
-quick-xml = "0.41"
+quick-xml = "0.42"
 # The icons! table and the Lucide icons shared with the sibling apps.
 fastframe-icons = { git = "https://github.com/aspcartman/fastframe", rev = "1ce404189fbac8f14ded7f26cf1f300cfe548933" }
 # Inter at its four weights (or the platform's interface face), with the
@@ -118,12 +125,8 @@ rfd = "0.18.0"
 # The signed-in session's cookies live in the platform credential store,
 # never in a file. One API, with each target's native provider below.
 keyring-core = "1"
-ehttp = "0.7"
-# Thumbnails download through one agent of ehttp's own HTTP client, at the
-# same version and features, so their connections stay open between them.
-ureq = "3"
-# The window's icon, drawn from packaging/icons as in ZapFast.
-resvg = { version = "0.45", default-features = false }
+# Public downloads use Mozilla roots independently of InnerTube's OS verifier.
+webpki-roots = "1"
 # Device sync authenticates a shared key and encrypts snapshots with Noise.
 snow = { version = "0.10", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
 # SponsorBlock's lookups name a prefix of the video id's SHA-256, not the id;
@@ -133,7 +136,7 @@ sha2 = "0.11"
 hmac = "0.13"
 # InnerTube's SAPISIDHASH authorization header is SHA-1 over
 # "timestamp SAPISID origin"; the protocol requires SHA-1, not a newer hash.
-sha1 = "0.10"
+sha1 = "0.11"
 # InnerTube's continuation tokens and search `params` are base64-encoded
 # protobuf messages.
 base64 = "0.23"

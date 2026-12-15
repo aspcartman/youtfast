@@ -55,6 +55,17 @@ cargo run --locked --release -- "rust egui"                      # or search
 | Alt+← / → ; boutons précédent / suivant de la souris | Naviguer en arrière / en avant (touches Alt sous Linux/Windows) |
 | Ctrl/Cmd+R | Actualiser la page actuelle |
 | Échap | Fermer un menu, l'aide ou un compte à rebours, quitter le plein écran ou revenir en arrière |
+| Ctrl/Cmd+L, Ctrl/Cmd+F, Tab, F1 | Sélectionner la recherche, activer un filtre visible, compléter la suggestion en surbrillance, afficher les raccourcis |
+| Cmd+[ / Cmd+] | Retour / suivant sur macOS |
+| PageUp / PageDown, Home / End | Défiler par page, atteindre les extrémités sans liste ni lecteur |
+| Ctrl/Cmd+T, Ctrl/Cmd+Shift+T, Ctrl/Cmd+1–9, Ctrl/Cmd+W | Nouvel onglet, rouvrir la dernière vidéo, choisir par numéro, fermer |
+| J / K, ← / → | Lignes et colonnes. H/L changent d’onglet de chaîne ou de colonne ailleurs |
+| Ctrl/Cmd+Enter, Q, W, X | Sur la vidéo ciblée, ouvrir un onglet, ajouter à la file, basculer À regarder plus tard, sélectionner |
+| S, =, Enter, Shift+Esc | Passer le segment proposé, rétablir la vitesse, lire pendant le décompte, fermer le mini-lecteur |
+
+La palette trouve aussi les chaînes, onglets et playlists locales. Sans résultat, utilisez Ctrl/Cmd+Enter pour lancer une recherche sur YouTube. Faites glisser les onglets pour les réordonner ou faites un clic droit pour les options. La réouverture restaure uniquement la vidéo dans la même session du compte avec la reprise habituelle.
+
+Maintenez Espace pendant la lecture pour passer temporairement à 2×. Utilisez la molette sur le volume ou en plein écran. En PiP, utilisez M, les flèches, J/L, P pour revenir ou Esc pour fermer. Pour la diffusion, Enter valide le champ actif et Esc ferme la fenêtre. Effacer l’historique, la file, les vidéos masquées ou les vitesses par chaîne demande confirmation.
 
 Les champs de texte et les menus conservent leurs propres touches. Les boutons
 ayant le focus gèrent Espace, et un curseur de volume ayant le focus conserve
@@ -124,12 +135,16 @@ communauté envoient l'ID de chaque vidéo directement à
 n'est disponible. Toutes les réponses et miniatures DeArrow restent uniquement
 dans un cache borné en mémoire et ne sont jamais enregistrées sur le disque.
 
-Paramètres → Lecture → Tampon vidéo permet de choisir entre le cache de
-démultiplexage standard de mpv (**Grand — 150 Mio / 50 Mio**, par défaut, qui
-met plusieurs minutes en mémoire tampon pour les connexions instables et la
-navigation instantanée) et **Petit — 50 Mio / 20 Mio** (pour maintenir
-l'utilisation de la RAM autour de ~200 Mo et consommer moins de données en
-changeant vite de vidéo).
+Paramètres → Lecture → Tampon vidéo permet de choisir entre deux budgets de
+cache de démultiplexage : **Grand — jusqu'à 60 s (150 / 50 Mio)** (par défaut,
+qui met jusqu'à 60 secondes d'avance en tampon pour les connexions instables et
+les sauts proches rapides) et **Petit — jusqu'à 30 s (50 / 20 Mio)** (pour
+consommer moins de RAM et de données en changeant vite de vidéo).
+Ces valeurs sont des plafonds. Le lecteur adapte la mémoire tampon à la résolution
+et au débit, et revient aux limites choisies pendant une minute chaque fois que
+la lecture se bloque. Jusqu'à deux vidéos inactives restent chargées cinq
+minutes. Si la mémoire manque, elles sont libérées plus tôt, avec les miniatures
+hors écran ; revenir à une vidéo libérée prend plus de temps.
 Le mode audio seul (`Shift+A` ou le bouton casque dans les commandes du lecteur)
 diffuse et décode
 uniquement la piste audio (`ba/b` et `vid=no`) de la vidéo actuelle, et revient
@@ -500,6 +515,10 @@ mettre à jour l'interface du nouveau compte. Une expiration de session ou un
 Aucun cache client n'est écrit sur le disque ; seule l'entrée du trousseau du
 compte sélectionné peut restaurer sa session.
 
+**Supprimer** déconnecte immédiatement le compte actif. Le compte reste dans
+la liste jusqu’à ce que le trousseau confirme la suppression de sa session.
+Si le trousseau échoue, le compte reste dans la liste et vous pouvez réessayer.
+
 Les journaux utilisent des catégories de diagnostic fixes plutôt que des noms
 de compte, des identifiants de vidéo, des profils de navigateur, des URL ou du
 texte d'erreur externe. Ce masquage s'applique aussi aux dépendances et à
@@ -691,6 +710,107 @@ l'application est ouverte :
 - **Les versions majeures (`x.0.0`)** ne s'installent jamais automatiquement ;
   elles nécessitent de cliquer sur le bouton **Mettre à jour** dans
   l'application pour confirmer et installer la version.
+
+## Téléchargements
+
+Les téléchargements sont désactivés par défaut. Ouvrez **Paramètres →
+Téléchargements** et activez **Activer les téléchargements** ; la première fois,
+YouTFast affiche un avis unique rappelant de ne télécharger que les contenus que
+vous avez le droit de conserver (vos propres vidéos, des contenus Creative
+Commons ou du domaine public) et que les conditions de YouTube n’autorisent pas
+le téléchargement d’autres contenus. Cliquer sur **J’ai compris** active la
+fonction. La désactiver plus tard met en pause les transferts actifs et en file
+d’attente sans supprimer vos entrées ni vos fichiers enregistrés.
+
+Les téléchargements s’exécutent toujours sans compte via `yt-dlp` avec
+`--ignore-config`, de sorte que les cookies du compte et les configurations
+externes de `yt-dlp` ne sont jamais utilisés.
+
+- **Lancer un téléchargement** : cliquez sur **Télécharger** à côté de
+  **Enregistrer** sur une page de lecture pour choisir un format (**Meilleure
+  jusqu’à 1080p**, **Meilleure jusqu’à 720p**, **Meilleure jusqu’à 480p**,
+  **360p (fichier unique)** ou **Audio uniquement**), ou choisissez
+  **Télécharger** dans le menu contextuel d’une carte vidéo (utilise la
+  **Qualité par défaut**). Vous pouvez aussi lancer **Télécharger cette vidéo**
+  depuis la palette de commandes.
+- **Téléchargements groupés** : les playlists, **À regarder plus tard** et
+  l’onglet **Vidéos** d’une chaîne affichent **Tout télécharger (N)** lorsque
+  les téléchargements sont activés ; les vidéos déjà téléchargées ou en file
+  d’attente sont ignorées et chaque lot est limité à 200 vidéos avec
+  confirmation.
+- **Sélection multiple dans les listes de vidéos** : les listes de vidéos
+  (résultats de recherche, playlists, onglet **Vidéos** d’une chaîne, **À
+  regarder plus tard**, **J'aime**, **Historique**, **Accueil** et
+  **Abonnements**) proposent le bouton **Sélectionner**. En mode sélection, les
+  cartes affichent des cases à cocher au lieu d’ouvrir la vidéo : un clic coche
+  ou décoche une carte, Maj+clic sélectionne une plage, `Ctrl+A` (`Cmd+A` sur
+  macOS) sélectionne toutes les lignes chargées et `Échap` quitte le mode
+  sélection. La barre de sélection supérieure propose **Télécharger** (lorsque
+  les téléchargements sont activés, avec la même confirmation limitée à 200
+  vidéos), **Ajouter à la file d'attente**, **À regarder plus tard** et
+  **Effacer**.
+- **ffmpeg** : fusionner des flux vidéo et audio séparés (480p, 720p et 1080p,
+  enregistrés en MP4 si les flux le permettent, sinon en MKV) nécessite `ffmpeg`
+  dans le `PATH`. YouTFast vérifie `yt-dlp` et `ffmpeg` dans **Paramètres →
+  Téléchargements → Outils requis**. Lorsque `ffmpeg` est absent, seuls **360p
+  (fichier unique)** et **Audio uniquement** sont proposés.
+- **Sous-titres et chapitres** : lorsque `ffmpeg` est disponible, YouTFast
+  intègre automatiquement les chapitres de la vidéo. Activer **Enregistrer les
+  sous-titres** (désactivé par défaut dans **Paramètres → Téléchargements**)
+  télécharge aussi les sous-titres dans les langues du lecteur et la piste
+  d’origine : avec `ffmpeg`, ils sont intégrés au fichier vidéo ; sans `ffmpeg`,
+  ils sont enregistrés à côté de la vidéo en fichiers `.vtt`, chargés
+  automatiquement en lecture hors ligne et supprimés avec la vidéo lorsque vous
+  choisissez **Supprimer le fichier**.
+- **File d’attente et limites** : YouTFast gère les **Téléchargements
+  simultanés** (1 par défaut, réglable de 1 à 3), espace les démarrages
+  consécutifs de 2 à 6 secondes et partage la pause des requêtes YouTube.
+  **Limite de vitesse** (**Désactivé** par défaut, ou **1 Mo/s**, **2 Mo/s**,
+  **5 Mo/s**, **10 Mo/s** dans **Paramètres → Téléchargements**) plafonne la
+  bande passante totale répartie entre les téléchargements simultanés et
+  s’applique aux téléchargements démarrés ensuite. Si YouTube limite les
+  requêtes, les transferts passent en **En attente de YouTube** et reprennent
+  dès que le circuit est prêt (ou cliquez sur **Essayer maintenant** après le
+  délai). Les téléchargements en file d’attente reprennent automatiquement au
+  redémarrage ; ceux en pause conservent leurs fichiers partiels jusqu’à la
+  reprise, tandis que l’annulation supprime les fichiers partiels. **Notifier à
+  la fin** (activé par défaut) affiche une notification système à la fin de
+  chaque téléchargement.
+- **Indicateur et page Téléchargements** : la barre supérieure affiche un
+  indicateur avec anneau de progression, compteur actif, état d’avertissement en
+  attente de YouTube et point de fin. Un clic ouvre une fenêtre compacte
+  (jusqu’à 5 éléments) avec **Tout mettre en pause** / **Tout reprendre** et
+  **Voir tous les téléchargements**. La page **Téléchargements** (aussi dans la
+  barre latérale lorsqu’elle est activée et dans la palette de commandes)
+  regroupe les éléments en **En cours**, **En file d’attente**, **En pause**,
+  **Terminés**, **Échecs** et **Suppression des fichiers…**, avec les actions
+  **Pause**, **Reprendre**, **Supprimer**, **Réessayer**, **Regarder**, **Afficher dans le dossier**,
+  **Retirer de la liste** ou **Supprimer le fichier**. Les éléments en file
+  d’attente peuvent être réordonnés avec **Monter**, **Descendre**, **Déplacer
+  en haut** ou par glisser-déposer, sans affecter les transferts en cours.
+  **Retirer de la liste** conserve les fichiers d’un téléchargement terminé.
+  **Supprimer le fichier** efface le fichier vidéo ou audio, les sous-titres
+  enregistrés et la miniature. Pour un téléchargement inachevé, **Supprimer**
+  l’arrête et efface ses fichiers partiels et les fichiers déjà enregistrés.
+  **Effacer les terminés** demande de confirmer le nombre de téléchargements à
+  supprimer. Chaque ligne reste dans la liste jusqu’à la suppression de ses
+  fichiers. En cas d’échec, vous pouvez réessayer depuis la même ligne.
+- **Lecture hors ligne** : ouvrir une vidéo téléchargée n’importe où dans
+  l’application lit directement le fichier local sans `yt-dlp` ni requête réseau
+  (le menu de qualité du lecteur est masqué pour les fichiers locaux). Hors
+  ligne, la page de lecture affiche les métadonnées enregistrées (description,
+  chapitres, date et vues) avec la mention **Hors ligne : affichage des détails
+  enregistrés**, et les miniatures utilisent la copie locale enregistrée.
+- **Emplacement des fichiers** : les fichiers multimédias sont enregistrés par
+  défaut dans le dossier Vidéos du système sous `YouTFast` (modifiable dans
+  **Paramètres → Téléchargements → Dossier de téléchargements**). Les entrées de
+  la file (jusqu’à 500) sont stockées dans `downloads.json`, les miniatures dans
+  `<data>/downloads/thumbnails/` et les fichiers partiels en cours dans
+  `<cache>/downloads/partial/<id>/`.
+- **Flatpak** : le bac à sable Flatpak n’accorde l’accès en écriture qu’à
+  `xdg-videos/YouTFast` (`--filesystem=xdg-videos/YouTFast:create`) et
+  n’embarque pas l’outil en ligne de commande `ffmpeg` ; les installations
+  Flatpak proposent donc **360p (fichier unique)** et **Audio uniquement**.
 
 ## Aide
 

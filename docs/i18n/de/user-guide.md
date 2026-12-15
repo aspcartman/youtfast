@@ -54,6 +54,17 @@ cargo run --locked --release -- "rust egui"                      # or search
 | Alt+← / →; Maustaste zurück / vor | Zurück / vor navigieren (Alt-Tasten unter Linux/Windows) |
 | Strg/Cmd+R | Aktuelle Seite neu laden |
 | Esc | Menü/Hilfe/Countdown schließen, Vollbild verlassen oder zurückgehen |
+| Ctrl/Cmd+L, Ctrl/Cmd+F, Tab, F1 | Suchtext auswählen, sichtbaren Filter fokussieren, markierten Vorschlag übernehmen, Tastenkürzel anzeigen |
+| Cmd+[ / Cmd+] | Zurück / vor unter macOS |
+| PageUp / PageDown, Home / End | Seitenweise blättern, ohne Liste oder Player zum Anfang oder Ende springen |
+| Ctrl/Cmd+T, Ctrl/Cmd+Shift+T, Ctrl/Cmd+1–9, Ctrl/Cmd+W | Neuer Tab, letztes Video erneut öffnen, nach Nummer auswählen, schließen |
+| J / K, ← / → | Zeilen und Spalten. H/L wechseln Kanal-Tabs oder sonst die Spalte |
+| Ctrl/Cmd+Enter, Q, W, X | Am Videocursor Tab öffnen, einreihen, Später ansehen umschalten, auswählen |
+| S, =, Enter, Shift+Esc | Angebotenes Segment überspringen, Tempo zurücksetzen, beim Countdown starten, Miniplayer schließen |
+
+Die Palette findet auch Kanäle, Tabs und lokale Playlists. Ohne Treffer startet Ctrl/Cmd+Enter eine Suche auf YouTube. Ziehen Sie Tabs zum Sortieren oder öffnen Sie das Kontextmenü per Rechtsklick. Erneutes Öffnen stellt nur das Video in derselben Kontositzung mit der normalen Fortsetzung wieder her.
+
+Halten Sie die Leertaste während der Wiedergabe für vorübergehend 2× gedrückt. Nutzen Sie das Mausrad am Lautstärkeregler oder im Vollbild. Im PiP funktionieren M, Pfeile, J/L, P zur Rückkehr und Esc zum Schließen. Beim Streamen bestätigt Enter das aktive Feld und Esc schließt das Fenster. Das Löschen von Verlauf, Warteschlange, ausgeblendeten Videos oder Kanalgeschwindigkeiten erfordert eine Bestätigung.
 
 Texteingaben und Menüs behalten ihre eigenen Tasten. Fokussierte Schaltflächen
 belegen die Leertaste, und ein fokussierter Lautstärkeregler behält seine
@@ -123,11 +134,16 @@ keines verfügbar ist. Alle DeArrow-Antworten und -Vorschaubilder bleiben
 ausschließlich in einem begrenzten Arbeitsspeicher-Cache und werden nie auf der
 Festplatte gespeichert.
 
-Einstellungen → Wiedergabe → Videopuffer wählt zwischen dem Standard-Demuxer-Cache
-von mpv (**Groß — 150 MiB / 50 MiB**, die Voreinstellung, die für instabile
-Verbindungen und sofortiges Spulen mehrere Minuten im Voraus puffert) und
-**Klein — 50 MiB / 20 MiB** (um den RAM-Verbrauch bei etwa ~200 MB zu halten und
-weniger Daten zu verbrauchen, wenn Videos früh übersprungen werden).
+Einstellungen → Wiedergabe → Videopuffer wählt zwischen zwei Demuxer-Cache-Budgets:
+**Groß — bis zu 60 s (150 / 50 MiB)** (die Voreinstellung, die bis zu 60 Sekunden
+im Voraus puffert, für instabile Verbindungen und schnelles Spulen in der Nähe) und
+**Klein — bis zu 30 s (50 / 20 MiB)** (für geringeren RAM- und Datenverbrauch,
+wenn Videos früh übersprungen werden).
+Dies sind Obergrenzen. Der Player passt den Puffer an Auflösung und Bitrate an
+und kehrt nach jeder Stockung für eine Minute zu den gewählten Grenzen zurück.
+Bis zu zwei inaktive Videos bleiben fünf Minuten geladen. Bei Speichermangel
+werden sie früher freigegeben, zusammen mit nicht sichtbaren Vorschaubildern;
+die Rückkehr zu einem freigegebenen Video dauert länger.
 Der Nur-Audio-Modus (`Shift+A` oder die Kopfhörer-Schaltfläche in der
 Player-Steuerung) streamt und dekodiert
 nur die Tonspur (`ba/b` und `vid=no`) des aktuellen Videos und kehrt beim Öffnen
@@ -484,6 +500,10 @@ Anmeldefehler verwirft außerdem private Antworten aus demselben ausstehenden
 Stapel. Kein Client-Cache wird auf den Datenträger geschrieben; nur der
 Schlüsselbund-Eintrag des ausgewählten Kontos kann seine Sitzung wiederherstellen.
 
+**Entfernen** meldet das aktive Konto sofort ab. Das Konto bleibt in der Liste,
+bis der Schlüsselbund bestätigt, dass die Sitzung gelöscht wurde. Schlägt das
+fehl, bleibt das Konto in der Liste und Sie können **Entfernen** erneut wählen.
+
 Protokolle nutzen feste Diagnosekategorien statt Kontonamen, Video-IDs,
 Browserprofilen, URLs oder externer Fehlertexte. Diese Schwärzung gilt auch für
 Abhängigkeiten und für `--verbose` / `RUST_LOG`; ausführlichere Protokollierung
@@ -669,6 +689,104 @@ alle 12 Stunden im laufenden Betrieb auf neuere stabile Versionen:
 - **Hauptversionen (`x.0.0`)** werden nie automatisch installiert; sie erfordern
   einen Klick auf die Schaltfläche **Aktualisieren** in der App, um die
   Version zu bestätigen und zu installieren.
+
+## Downloads
+
+Downloads sind standardmäßig deaktiviert. Öffnen Sie **Einstellungen →
+Downloads** und aktivieren Sie **Downloads aktivieren**; beim ersten Einschalten
+zeigt YouTFast einen einmaligen Hinweis darauf, nur Inhalte herunterzuladen, die
+Sie behalten dürfen (eigene Uploads, Creative-Commons- oder gemeinfreie Videos),
+und dass die Nutzungsbedingungen von YouTube das Herunterladen anderer Inhalte
+nicht erlauben. Mit **Verstanden** wird die Funktion eingeschaltet. Ein späteres
+Deaktivieren pausiert aktive und wartende Übertragungen, ohne gespeicherte
+Einträge oder Dateien zu löschen.
+
+Downloads laufen immer abgemeldet über `yt-dlp` mit `--ignore-config`, sodass
+weder Konto-Cookies noch externe `yt-dlp`-Konfigurationsdateien verwendet
+werden.
+
+- **Download starten**: Klicken Sie auf einer Wiedergabeseite neben
+  **Speichern** auf **Herunterladen**, um ein Format zu wählen (**Beste bis
+  1080p**, **Beste bis 720p**, **Beste bis 480p**, **360p (einzelne Datei)**
+  oder **Nur Audio**), oder wählen Sie **Herunterladen** im Kontextmenü einer
+  Videokarte (verwendet die **Standardqualität**). Über die Befehlspalette steht
+  außerdem **Dieses Video herunterladen** bereit.
+- **Stapel-Downloads**: Playlists, **Später ansehen** und der Tab **Videos**
+  eines Kanals zeigen bei aktivierten Downloads **Alle herunterladen (N)** an.
+  Bereits heruntergeladene oder eingereihte Videos werden übersprungen; jeder
+  Stapel ist nach Bestätigung auf 200 Videos begrenzt.
+- **Mehrfachauswahl in Videolisten**: Videolisten (Suchergebnisse, Playlists,
+  Tab **Videos** eines Kanals, **Später ansehen**, **Mag ich**, **Verlauf**,
+  **Startseite** und **Abos**) bieten den Schalter **Auswählen**. Im
+  Auswahlmodus zeigen Karten Kontrollkästchen statt das Video zu öffnen: Ein
+  Klick schaltet eine Karte um, Umschalt+Klick wählt einen Bereich, `Strg+A`
+  (`Cmd+A` unter macOS) wählt alle geladenen Einträge und `Esc` beendet den
+  Auswahlmodus. Die obere Auswahlleiste bietet **Herunterladen** (bei
+  aktivierten Downloads mit demselben Bestätigungsdialog für bis zu 200 Videos),
+  **In die Warteschlange**, **Später ansehen** und **Löschen**.
+- **ffmpeg**: Das Zusammenführen getrennter Video- und Audiostreams (480p, 720p
+  und 1080p, als MP4 gespeichert wenn die Streams es erlauben, sonst als MKV)
+  erfordert `ffmpeg` im `PATH`. YouTFast prüft `yt-dlp` und `ffmpeg` unter
+  **Einstellungen → Downloads → Erforderliche Werkzeuge**. Fehlt `ffmpeg`,
+  stehen nur **360p (einzelne Datei)** und **Nur Audio** zur Wahl.
+- **Untertitel und Kapitel**: Ist `ffmpeg` verfügbar, bettet YouTFast
+  Videokapitel automatisch ein. Aktivieren von **Untertitel speichern**
+  (standardmäßig aus unter **Einstellungen → Downloads**) lädt zusätzlich
+  Untertitel in den Wiedergabesprachen und der Originalspur herunter: Mit
+  `ffmpeg` werden sie in die Videodatei eingebettet; ohne `ffmpeg` werden sie
+  als separate `.vtt`-Dateien neben dem Video gespeichert, bei der
+  Offline-Wiedergabe automatisch geladen und bei **Datei löschen** gemeinsam mit
+  dem Video entfernt.
+- **Warteschlange und Limits**: YouTFast steuert **Gleichzeitige Downloads**
+  (Standard 1, einstellbar 1–3), hält zwischen aufeinanderfolgenden Starts 2–6
+  Sekunden Abstand und teilt die YouTube-Anfragepause der App.
+  **Geschwindigkeitslimit** (standardmäßig **Aus**, oder **1 MB/s**, **2 MB/s**,
+  **5 MB/s**, **10 MB/s** unter **Einstellungen → Downloads**) begrenzt die
+  gesamte Bandbreite aufgeteilt auf gleichzeitige Downloads und gilt für danach
+  gestartete Downloads. Begrenzt YouTube Anfragen, wechseln Übertragungen in
+  **Warte auf YouTube** und laufen weiter, sobald der Schutzschalter wieder
+  bereit ist (oder klicken Sie nach der Wartezeit auf **Jetzt versuchen**).
+  Eingereihte Downloads werden nach einem Neustart automatisch fortgesetzt;
+  pausierte behalten ihre Teildateien bis zum Fortsetzen, während Abbrechen die
+  Teildateien löscht. **Bei Abschluss benachrichtigen** (standardmäßig aktiv)
+  zeigt nach jedem fertigen Download eine Desktop-Benachrichtigung an.
+- **Anzeige und Downloads-Seite**: Die obere Leiste zeigt eine Download-Anzeige
+  mit Fortschrittsring, Zähler für aktive Downloads, Warnstatus beim Warten auf
+  YouTube und Abschluss-Punkt. Ein Klick öffnet ein kompaktes Popover (bis zu 5
+  Einträge) mit **Alle pausieren** / **Alle fortsetzen** und **Alle Downloads
+  anzeigen**. Die Seite **Downloads** (bei Aktivierung auch in der Seitenleiste
+  und in der Befehlspalette) gliedert Einträge in **Wird heruntergeladen**, **In
+  der Warteschlange**, **Pausiert**, **Abgeschlossen** und **Fehlgeschlagen**
+  mit der zusätzlichen Gruppe **Dateien werden gelöscht…** sowie Aktionen für
+  **Pause**, **Fortsetzen**, **Entfernen**, **Erneut
+  versuchen**, **Ansehen**, **Im Ordner anzeigen**, **Aus Liste entfernen** oder
+  **Datei löschen**. Einträge in der Warteschlange lassen sich mit **Nach
+  oben**, **Nach unten**, **Nach ganz oben** oder per Drag-and-Drop neu ordnen,
+  ohne laufende Übertragungen zu beeinflussen.
+  **Aus Liste entfernen** behält die Dateien eines abgeschlossenen Downloads.
+  **Datei löschen** löscht die Video- oder Audiodatei, gespeicherte Untertitel
+  und das Vorschaubild. **Entfernen** stoppt einen unfertigen Download und
+  löscht seine Teildateien und bereits gespeicherten Dateien. **Abgeschlossene
+  entfernen** fragt nach einer Bestätigung für die angezeigte Anzahl von
+  Downloads. Jeder Eintrag bleibt bis zur Löschung seiner Dateien in der Liste.
+  Schlägt die Löschung fehl, können Sie es beim selben Eintrag erneut versuchen.
+- **Offline-Wiedergabe**: Das Öffnen eines heruntergeladenen Videos an beliebiger
+  Stelle in der App spielt die lokale Datei direkt ohne `yt-dlp` oder
+  Netzwerkanfragen ab (das Qualitätsmenü des Players wird bei lokalen Dateien
+  ausgeblendet). Ohne Netzwerk zeigt die Wiedergabeseite die gespeicherten
+  Metadaten (Beschreibung, Kapitel, Datum und Aufrufe) mit dem Hinweis
+  **Offline: gespeicherte Details werden angezeigt**, und Vorschaubilder greifen
+  auf die lokal gespeicherte Kopie zurück.
+- **Speicherort**: Mediendateien landen standardmäßig im Videos-Ordner des
+  Systems unter `YouTFast` (änderbar unter **Einstellungen → Downloads →
+  Download-Ordner**). Warteschlangeneinträge (bis zu 500) liegen in
+  `downloads.json`, gespeicherte Vorschaubilder in
+  `<data>/downloads/thumbnails/` und laufende Teildateien in
+  `<cache>/downloads/partial/<id>/`.
+- **Flatpak**: Die Flatpak-Sandbox gewährt Schreibzugriff nur auf
+  `xdg-videos/YouTFast` (`--filesystem=xdg-videos/YouTFast:create`) und enthält
+  keine `ffmpeg`-CLI; Flatpak-Installationen bieten daher **360p (einzelne
+  Datei)** und **Nur Audio** an.
 
 ## Hilfe
 

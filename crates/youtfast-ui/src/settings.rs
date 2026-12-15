@@ -31,12 +31,13 @@ const INDEX_ROW: f32 = 34.0;
 const INDEX_REACH: f32 = 96.0;
 
 /// The page's groups, in order: the name the index lists and the group.
-const GROUPS: [(&str, Group); 6] = [
+const GROUPS: [(&str, Group); 7] = [
     ("Appearance", appearance::appearance),
     ("Playback", preferences::playback),
     ("Sidebar", sidebar::sidebar),
     ("History", preferences::history),
     ("Notifications", preferences::notifications),
+    ("Downloads", preferences::downloads),
     ("About", about::about),
 ];
 
@@ -714,14 +715,8 @@ mod tests {
             let mut state = State::default();
             state.settings.language = locale;
             for (buffer, label) in [
-                (
-                    PlaybackBuffer::Standard,
-                    "Large — 150 MiB / 50 MiB (mpv default)",
-                ),
-                (
-                    PlaybackBuffer::Compact,
-                    "Small — 50 MiB / 20 MiB (less RAM)",
-                ),
+                (PlaybackBuffer::Standard, "Large — up to 60s (150 / 50 MiB)"),
+                (PlaybackBuffer::Compact, "Small — up to 30s (50 / 20 MiB)"),
             ] {
                 state.settings.playback_buffer = buffer;
                 assert_clear(&ctx, &tr(locale, label), |ui| {

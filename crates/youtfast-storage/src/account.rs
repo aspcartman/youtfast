@@ -9,6 +9,7 @@
 //! credential store, never in a file and never in the log. The InnerTube
 //! client (`youtfast_youtube::innertube`) keeps them in memory only.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -348,6 +349,17 @@ impl BrowserProfile {
     }
 }
 
+/// Returns the installed browser identifiers together with all discovered
+/// profiles in a single pass over OS profile directories.
+pub fn discover_browsers() -> (Vec<&'static str>, Vec<BrowserProfile>) {
+    let Some(dirs) = BrowserDirs::current() else {
+        return (Vec::new(), Vec::new());
+    };
+    let browsers = installed_browsers_in(&dirs);
+    let profiles = browser_profiles_for(&dirs, &browsers);
+    (browsers, profiles)
+}
+
 /// Every profile of every browser on this computer, as far as the
 /// browsers' own profile lists tell (Chromium's `Local State`, Firefox's
 /// `profiles.ini`). Only names are read, never cookies.
@@ -359,8 +371,13 @@ pub fn browser_profiles() -> Vec<BrowserProfile> {
 }
 
 fn browser_profiles_in(dirs: &BrowserDirs) -> Vec<BrowserProfile> {
+    let browsers = installed_browsers_in(dirs);
+    browser_profiles_for(dirs, &browsers)
+}
+
+fn browser_profiles_for(dirs: &BrowserDirs, browsers: &[&'static str]) -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();
-    for browser in installed_browsers_in(dirs) {
+    for &browser in browsers {
         if browser == "firefox" {
             for root in dirs.roots(browser) {
                 let Ok(ini) = std::fs::read_to_string(root.join("profiles.ini")) else {
@@ -409,31 +426,46 @@ fn browser_profiles_in(dirs: &BrowserDirs) -> Vec<BrowserProfile> {
     profiles
 }
 
+#[derive(serde::Deserialize)]
+struct LocalState {
+    profile: Option<LocalStateProfile>,
+}
+
+#[derive(serde::Deserialize)]
+struct LocalStateProfile {
+    /// Each profile's entry is read on its own (see `chromium_profiles`):
+    /// one a browser wrote oddly must not hide the others.
+    #[serde(default)]
+    info_cache: BTreeMap<String, serde_json::Value>,
+}
+
 /// `(folder, name, e-mail)` of each profile in a Chromium `Local State`,
 /// "Default" first, then by folder.
 fn chromium_profiles(local_state: &str) -> Vec<(String, String, Option<String>)> {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(local_state) else {
+    let Ok(parsed) = serde_json::from_str::<LocalState>(local_state) else {
         return Vec::new();
     };
-    let Some(cache) = json["profile"]["info_cache"].as_object() else {
+    let Some(cache) = parsed.profile.map(|profile| profile.info_cache) else {
         return Vec::new();
     };
-    let mut profiles: Vec<(String, String, Option<String>)> = cache
-        .iter()
-        .map(|(folder, info)| {
-            let name = info["name"]
-                .as_str()
-                .or_else(|| info["gaia_name"].as_str())
-                .unwrap_or(folder)
-                .to_owned();
-            let email = info["user_name"]
-                .as_str()
-                .filter(|email| email.contains('@'))
-                .map(str::to_owned);
-            (folder.clone(), name, email)
-        })
-        .collect();
-    profiles.sort_by_key(|(folder, _, _)| (folder != "Default", folder.clone()));
+    let mut profiles: Vec<(String, String, Option<String>)> = Vec::with_capacity(cache.len());
+    for (folder, info) in cache {
+        // A field that is missing or not a string is skipped, not fatal.
+        let text = |key: &str| info.get(key).and_then(serde_json::Value::as_str);
+        let name = text("name")
+            .or_else(|| text("gaia_name"))
+            .unwrap_or(&folder)
+            .to_owned();
+        let email = text("user_name")
+            .filter(|email| email.contains('@'))
+            .map(str::to_owned);
+        let row = (folder, name, email);
+        if row.0 == "Default" {
+            profiles.insert(0, row);
+        } else {
+            profiles.push(row);
+        }
+    }
     profiles
 }
 
@@ -609,23 +641,28 @@ pub async fn save_session(id: u32, cookie: String) -> Result<(), String> {
                         .to_owned(),
                 );
             }
-            let entry = entry(&session_key(id))?;
-            let previous = match entry.get_secret() {
-                Ok(secret) => Some(secret),
-                Err(keyring_core::Error::NoEntry) => None,
-                Err(error) => return Err(store_error(error)),
-            };
-            if let Err(error) = entry.set_secret(cookie.as_bytes()) {
-                if restore_secret(&entry, previous.as_deref()).is_err() {
-                    log::warn!("could not restore a failed keyring write");
-                }
-                return Err(store_error(error));
-            }
-            Ok(previous)
+            write_secret(&entry(&session_key(id))?, cookie.as_bytes())
         },
         move |previous| restore_secret(&entry(&session_key(id))?, previous.as_deref()),
     )
     .await
+}
+
+/// Writes `secret` into `entry` and returns what it held before, so the
+/// caller can roll the write back. A failed write restores that value.
+fn write_secret(entry: &keyring_core::Entry, secret: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let previous = match entry.get_secret() {
+        Ok(secret) => Some(secret),
+        Err(keyring_core::Error::NoEntry) => None,
+        Err(error) => return Err(store_error(error)),
+    };
+    if let Err(error) = entry.set_secret(secret) {
+        if restore_secret(entry, previous.as_deref()).is_err() {
+            log::warn!("could not restore a failed keyring write");
+        }
+        return Err(store_error(error));
+    }
+    Ok(previous)
 }
 
 fn restore_secret(entry: &keyring_core::Entry, previous: Option<&[u8]>) -> Result<(), String> {
@@ -660,11 +697,21 @@ async fn read_secret(key: String) -> Result<Option<String>, String> {
 
 /// Deletes the entry under `key`; one already gone counts as deleted.
 async fn delete_secret(key: String) -> Result<(), String> {
-    with_store(move || match entry(&key)?.delete_credential() {
-        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
-        Err(error) => Err(store_error(error)),
+    with_store(move || {
+        let store = credential_store().map_err(store_error)?;
+        delete_from_store(store.as_ref(), &key)
     })
     .await
+}
+
+fn delete_from_store(store: &keyring_core::api::CredentialStore, key: &str) -> Result<(), String> {
+    match store
+        .build(SERVICE, key, None)
+        .and_then(|entry| entry.delete_credential())
+    {
+        Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+        Err(error) => Err(store_error(error)),
+    }
 }
 
 /// The single account of older versions was `youtube-session`: move it
@@ -686,308 +733,4 @@ pub async fn migrate_legacy_session() -> Result<Option<String>, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn timed_out_write_restores_previous_value_before_next_store_call() {
-        let store = Arc::new(tokio::sync::Semaphore::new(1));
-        let value = Arc::new(std::sync::Mutex::new(Some("old")));
-        let (release, wait) = std::sync::mpsc::channel();
-        let written = value.clone();
-        let rolled_back = value.clone();
-        let result = with_store_write(
-            store.clone(),
-            Duration::from_millis(50),
-            move || {
-                let previous = written.lock().unwrap().replace("new");
-                wait.recv().unwrap();
-                Ok(previous)
-            },
-            move |previous| {
-                *rolled_back.lock().unwrap() = previous;
-                Ok(())
-            },
-        )
-        .await;
-        assert!(result.is_err());
-        assert_eq!(store.available_permits(), 0);
-        release.send(()).unwrap();
-        let permit = tokio::time::timeout(Duration::from_secs(2), store.acquire())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(*value.lock().unwrap(), Some("old"));
-        drop(permit);
-    }
-
-    #[tokio::test]
-    async fn canceled_write_is_rolled_back_and_completed_write_is_kept() {
-        let store = Arc::new(tokio::sync::Semaphore::new(1));
-        let value = Arc::new(std::sync::Mutex::new(None));
-        let (started, started_rx) = tokio::sync::oneshot::channel();
-        let (release, wait) = std::sync::mpsc::channel();
-        let written = value.clone();
-        let rollback = value.clone();
-        let pending = tokio::spawn(with_store_write(
-            store.clone(),
-            Duration::from_secs(2),
-            move || {
-                let old = written.lock().unwrap().replace("first");
-                let _ = started.send(());
-                wait.recv().unwrap();
-                Ok(old)
-            },
-            move |old| {
-                *rollback.lock().unwrap() = old;
-                Ok(())
-            },
-        ));
-        started_rx.await.unwrap();
-        pending.abort();
-        let _ = pending.await;
-        release.send(()).unwrap();
-        let permit = tokio::time::timeout(Duration::from_secs(2), store.acquire())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(*value.lock().unwrap(), None);
-        drop(permit);
-        let written = value.clone();
-        let rollback = value.clone();
-        with_store_write(
-            store,
-            Duration::from_secs(2),
-            move || Ok(written.lock().unwrap().replace("second")),
-            move |old| {
-                *rollback.lock().unwrap() = old;
-                Ok(())
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(*value.lock().unwrap(), Some("second"));
-    }
-
-    #[test]
-    fn browser_roots_and_profiles_follow_each_platform() {
-        let base = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .join("target")
-            .join(format!("browser-platforms-{}", std::process::id()));
-        for (platform, name, chrome, firefox) in [
-            (
-                BrowserPlatform::Linux,
-                "linux",
-                "google-chrome",
-                ".mozilla/firefox",
-            ),
-            (BrowserPlatform::Macos, "mac", "Google/Chrome", "Firefox"),
-            (
-                BrowserPlatform::Windows,
-                "windows",
-                "Google/Chrome/User Data",
-                "Mozilla/Firefox",
-            ),
-        ] {
-            let home = base.join(name).join("home");
-            let config = base.join(name).join("config");
-            let roaming = base.join(name).join("roaming");
-            let dirs = BrowserDirs {
-                platform,
-                home: home.clone(),
-                config: config.clone(),
-                roaming: roaming.clone(),
-            };
-            let chrome_root = config.join(chrome);
-            let firefox_root = match platform {
-                BrowserPlatform::Linux => home.join(firefox),
-                BrowserPlatform::Macos => config.join(firefox),
-                BrowserPlatform::Windows => roaming.join(firefox),
-            };
-            std::fs::create_dir_all(&chrome_root).unwrap();
-            std::fs::create_dir_all(&firefox_root).unwrap();
-            std::fs::write(
-                chrome_root.join("Local State"),
-                r#"{"profile":{"info_cache":{"Profile 1":{"name":"Test"}}}}"#,
-            )
-            .unwrap();
-            std::fs::write(
-                firefox_root.join("profiles.ini"),
-                "[Profile0]\nName=Test\nIsRelative=1\nPath=Profiles/test\n",
-            )
-            .unwrap();
-            assert_eq!(installed_browsers_in(&dirs), vec!["chrome", "firefox"]);
-            let profiles = browser_profiles_in(&dirs);
-            assert!(
-                profiles
-                    .iter()
-                    .any(|p| p.browser == "chrome" && p.profile.as_deref() == Some("Profile 1"))
-            );
-            assert!(profiles.iter().any(|p| {
-                p.browser == "firefox"
-                    && p.profile.as_deref()
-                        == Some(
-                            firefox_root
-                                .join("Profiles/test")
-                                .to_string_lossy()
-                                .as_ref(),
-                        )
-            }));
-        }
-        std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[tokio::test]
-    async fn timed_out_calls_keep_the_store_permit_until_the_blocking_call_finishes() {
-        let store = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
-        let (release, wait) = std::sync::mpsc::channel();
-        let timeout = std::time::Duration::from_millis(50);
-        let first = with_store_timeout(store.clone(), timeout, move || {
-            let _ = wait.recv_timeout(std::time::Duration::from_secs(2));
-            Ok(())
-        })
-        .await;
-        let available = store.available_permits();
-        let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let second_ran = ran.clone();
-        let second = with_store_timeout(store.clone(), timeout, move || {
-            second_ran.store(true, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        })
-        .await;
-        release.send(()).unwrap();
-        let permit = tokio::time::timeout(std::time::Duration::from_secs(2), store.acquire_owned())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(available, 0);
-        assert!(first.is_err() && second.is_err());
-        assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
-        drop(permit);
-    }
-
-    #[test]
-    fn chromium_profiles_come_with_their_names_and_accounts() {
-        let local_state = r#"{"profile": {"info_cache": {
-            "Profile 1": {"name": "Work", "user_name": "me@work.example"},
-            "Default": {"name": "Person 1", "user_name": ""}
-        }}}"#;
-        assert_eq!(
-            chromium_profiles(local_state),
-            vec![
-                ("Default".to_owned(), "Person 1".to_owned(), None),
-                (
-                    "Profile 1".to_owned(),
-                    "Work".to_owned(),
-                    Some("me@work.example".to_owned())
-                ),
-            ]
-        );
-        assert!(chromium_profiles("{}").is_empty());
-    }
-
-    #[test]
-    fn firefox_profiles_put_the_default_first() {
-        let ini = "[Profile1]\nName=default\nIsRelative=1\nPath=aaaa.default\n\n\
-                   [Profile0]\nName=Personal\nIsRelative=1\nPath=bbbb.default-release\n\n\
-                   [Profile2]\nName=Elsewhere\nIsRelative=0\nPath=/data/ff\n\n\
-                   [Install4F96D1932A9F858E]\nDefault=bbbb.default-release\nLocked=1\n";
-        assert_eq!(
-            firefox_profiles(ini),
-            vec![
-                (
-                    "bbbb.default-release".to_owned(),
-                    "Personal".to_owned(),
-                    true
-                ),
-                ("aaaa.default".to_owned(), "default".to_owned(), true),
-                ("/data/ff".to_owned(), "Elsewhere".to_owned(), false),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_profile_suggests_a_name_for_its_account() {
-        let profile = |name: &str, email: Option<&str>| BrowserProfile {
-            browser: "chrome",
-            profile: None,
-            name: name.to_owned(),
-            email: email.map(str::to_owned),
-        };
-        assert_eq!(
-            profile("Person 1", Some("ana@gmail.com")).suggested_name(),
-            "ana"
-        );
-        assert_eq!(profile("Work", None).suggested_name(), "Work");
-        assert_eq!(profile("Person 1", None).suggested_name(), "Google Chrome");
-        assert_eq!(
-            BrowserProfile {
-                profile: Some("Profile 2".to_owned()),
-                ..profile("x", None)
-            }
-            .spec(),
-            "chrome:Profile 2"
-        );
-    }
-
-    #[test]
-    fn yt_dlp_is_told_the_keyring_and_profile() {
-        assert_eq!(ytdl_browser_spec("firefox", "", None), "firefox");
-        assert_eq!(
-            ytdl_browser_spec("chromium", "GNOMEKEYRING", None),
-            "chromium+gnomekeyring"
-        );
-        assert_eq!(
-            ytdl_browser_spec("chromium", "KWALLET6", Some("Profile 1")),
-            "chromium+kwallet6:Profile 1"
-        );
-    }
-
-    #[test]
-    fn a_browser_spec_splits_at_the_profile() {
-        assert_eq!(split_browser("chromium"), ("chromium".to_owned(), None));
-        assert_eq!(
-            split_browser("chromium:Profile 1"),
-            ("chromium".to_owned(), Some("Profile 1".to_owned()))
-        );
-    }
-
-    #[test]
-    fn the_label_names_the_browser_and_profile() {
-        assert_eq!(youtfast_core::model::browser_label("chromium"), "Chromium");
-        assert_eq!(
-            youtfast_core::model::browser_label("chromium:Profile 1"),
-            "Chromium (Profile 1)"
-        );
-        assert_eq!(youtfast_core::model::browser_label("firefox"), "Firefox");
-    }
-
-    const COOKIES: &str = "# Netscape HTTP Cookie File\n\
-        # This is a generated file! Do not edit.\n\
-        \n\
-        .youtube.com\tTRUE\t/\tTRUE\t1790000000\tPREF\tf6=40000000\n\
-        #HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t1790000000\tSID\tsid-value\n\
-        .youtube.com\tTRUE\t/\tTRUE\t1790000000\tSAPISID\tsapisid/value\n\
-        .youtube.com\tTRUE\t/feed\tTRUE\t1790000000\tPATHED\tskipped\n\
-        www.youtube.com\tFALSE\t/\tTRUE\t1790000000\tHOSTONLY\tskipped\n\
-        .google.com\tTRUE\t/\tTRUE\t1790000000\tNID\tother-site\n";
-
-    #[test]
-    fn header_from_cookies_txt() {
-        assert_eq!(
-            cookie_header(COOKIES).unwrap(),
-            "PREF=f6=40000000; SID=sid-value; SAPISID=sapisid/value"
-        );
-    }
-
-    #[test]
-    fn signed_out_cookies_are_refused() {
-        let signed_out = ".youtube.com\tTRUE\t/\tTRUE\t1790000000\tPREF\tf6=40000000\n";
-        assert!(
-            cookie_header(signed_out)
-                .unwrap_err()
-                .contains("no signed-in")
-        );
-        assert!(cookie_header("<html>not cookies</html>").is_err());
-    }
-}
+mod tests;

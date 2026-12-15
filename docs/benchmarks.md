@@ -4,87 +4,160 @@ How much does a native client save compared with a "YouTube desktop app" that
 wraps the website in Electron? These numbers come from one machine and one
 scenario; treat them as an indication, rerun them on yours and send results.
 
-## Setup (2026-11-12 — 0.7.0)
+## Setup (2026-12-07 — 0.13.0)
 
-- **Machine:** AMD Ryzen 7 7735HS (16 threads), Radeon 680M, 6 GiB RAM visible
-  to the system, Arch Linux, Hyprland 0.56.2.
-- **YouTFast:** the `0.7.0` Linux x86_64 build produced by the release workflow
-  (`28,691,240` bytes; `.tar.gz` `13,086,988` bytes), system `mpv 0.41.0` and
-  `yt-dlp 2026.08.19`.
-- **Electron baseline:** Electron `44.10.2` (`electron44-bin`, `301.24 MiB`
-  installed size) running [a minimal app](../tools/benchmark/electron-app/main.js)
-  whose only window loads `youtube.com`, which is what website-wrapper apps do.
-- Both signed out, each run with a new empty profile, full screen at 1920×1080
-  on a headless output, so nothing else drew on top of them.
+- **Machine:** Intel Core i5-12500 (12 threads), Intel UHD Graphics 770 (Mesa
+  `iris` `26.2.5`, `intel-media-driver` `26.3.5` VA-API), 16 GiB RAM, Arch
+  Linux (kernel `7.2.15-1-omarchy`), Hyprland `0.56.2`.
+- **YouTFast `0.13.0`:** the official Linux x86_64 release binary
+  (`34,466,536` bytes; `.tar.gz` `15,970,639` bytes; verified against
+  `checksums.txt`), system `mpv 0.41.0`, `yt-dlp 2026.10.26` and `deno 2.9.8`.
+- **YouTFast `0.7.0` (same-machine baseline):** the official Linux x86_64
+  release binary (`28,691,240` bytes; `.tar.gz` `13,086,988` bytes; verified
+  against `checksums.txt`), re-run alternately on the same machine and software
+  stack so version-to-version changes are isolated from hardware and GPU driver
+  differences.
+- **Electron baseline:** Electron `44.9.3` (`electron44`, `304.42 MiB` /
+  `319 MB` installed size) running [a minimal app](../tools/benchmark/electron-app/main.js)
+  whose only window loads `youtube.com` (`--ozone-platform=wayland`), which is
+  what website-wrapper apps do. A pre-run parity probe compared default flags
+  against explicit VA-API flags (`--ignore-gpu-blocklist --enable-features=AcceleratedVideoDecodeLinuxGL,AcceleratedVideoDecodeLinuxZeroCopyGL,VaapiIgnoreDriverChecks`);
+  on this Intel Wayland setup, default flags used slightly less CPU and memory
+  (`18.2%` / `641 MiB` vs `19.1%` / `662 MiB`), so the default flags were kept.
+- **Isolation:** all contenders ran signed out, each run with a fresh empty
+  XDG profile (`config`, `data`, `cache`, `state`) and an isolated
+  `XDG_RUNTIME_DIR` (exposing only PipeWire/Pulse/D-Bus and Wayland sockets,
+  so YouTFast's single-instance lock could not hand off to another copy), full
+  screen at 1920×1080@60 (scale 1) on a headless output (`YTSHOT`), so nothing
+  else drew on top of them.
 - **Search scenario:** search results for `"blender open movie"`. After the
   window appeared, wait 10 s, then sample CPU for 20 s and read memory.
 - **Playback scenario:** `https://www.youtube.com/watch?v=WhWc3b3KhnY` (*Spring*,
-  Blender Studio, 1080p). After the window appeared, wait 20 s so playback is
-  underway, then sample CPU for 20 s and read memory.
-- **Metrics:** proportional set size (PSS) summed over the whole process tree,
-  which counts shared libraries fairly between processes; CPU time of the tree
-  per wall-clock second, where 100% is one core; time until the first window
-  maps.
+  Blender Studio, 1080p). After the window appeared, wait 25 s so playback is
+  underway (giving `mpv 0.41` room for yt-dlp extraction and any YT-9 retries),
+  then sample CPU for 20 s and read memory.
+- **Verification:** a screenshot (`--shot`) was captured at the end of every
+  run (30 screenshots total) to verify search results loaded and that every
+  playback run was actively playing the same scene of *Spring* with no consent
+  banner, bot check or pre-roll ad.
+- **Metrics and scope limits:**
+  - **Memory:** proportional set size (PSS) summed over the whole process tree
+    from `/proc/<pid>/smaps_rollup`, which counts shared libraries fairly
+    between processes. GPU/VRAM allocations (OpenGL FBOs, video surfaces,
+    textures) are not fully reflected in PSS for either client.
+  - **CPU:** average CPU time of the whole process tree per wall-clock second
+    (`100%` = one core), measured by periodic per-PID delta sampling every
+    0.25 s in [`bench.py`](../tools/benchmark/bench.py) so exiting or newly
+    spawned child processes are not dropped. Startup extraction spikes
+    (`yt-dlp` + Deno) occur during the 25 s settle period, not the steady-state
+    sampling window.
+  - **Window:** time until the first window maps (`hyprctl clients -j` polled
+    every 10 ms). This measures blank window mapping, not time to first search
+    result or first decoded video frame — see [Startup](#startup) for
+    `LD_PRELOAD` content/thumbnail timings.
+  - **Other workloads:** a short single-tab run on an empty profile does not
+    exercise long-running demuxer buffers, post-stop reclamation, large
+    libraries or multi-tab playback; see [UI frame cost](#ui-frame-cost-0130)
+    and [`watch_bench.rs`](../crates/youtfast-app/src/watch_bench.rs) (`K=3`
+    warm pool latency and isolated `RssAnon`).
 
-## Results (0.7.0)
+## Results (0.13.0)
 
 ### Search results page
 
-Median of three alternating runs:
+Median of five alternating runs (`YouTFast 0.13.0`, `YouTFast 0.7.0`, `Electron 44`):
 
-| Search results page | YouTFast 0.7.0 | Electron 44 + youtube.com |
-|---|---:|---:|
-| Memory (PSS, all processes) | **136 MiB** | 662 MiB |
-| CPU while idle on the page | **0.0%** | 5.6% |
-| Processes | **1** | 8 |
-| First window on screen | **0.5 s** | 0.7 s |
-| On disk | **29 MB** binary (13 MB download) | 316 MB (301 MiB) Electron runtime |
+| Search results page | YouTFast 0.13.0 | YouTFast 0.7.0 | Electron 44 + youtube.com |
+|---|---:|---:|---:|
+| Memory (PSS, all processes) | **87 MiB** | 98 MiB | 650 MiB |
+| CPU while idle on the page | **0.0%** | **0.0%** | 2.0% |
+| Processes | **1** | **1** | 8 |
+| First window on screen | **0.11 s** | **0.11 s** | 0.30 s |
+| On disk | 34 MB binary (16 MB download) | **29 MB** binary (13 MB download) | 319 MB (304 MiB) Electron runtime |
 
 All runs:
 
-| Run | YouTFast PSS | Electron PSS | YouTFast CPU | Electron CPU | YouTFast window | Electron window |
-|---|---:|---:|---:|---:|---:|---:|
-| 1 | 132.1 MiB | 662.0 MiB | 0.0% | 5.6% | 1.027 s | 1.547 s |
-| 2 | 136.3 MiB | 687.5 MiB | 0.0% | 28.4% | 0.505 s | 0.701 s |
-| 3 | 141.7 MiB | 644.9 MiB | 0.0% | 4.9% | 0.339 s | 0.698 s |
+| Run | 0.13.0 PSS | 0.7.0 PSS | Electron PSS | 0.13.0 CPU | 0.7.0 CPU | Electron CPU | 0.13.0 window | 0.7.0 window | Electron window |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 90.6 MiB | 96.5 MiB | 635.4 MiB | 0.0% | 0.0% | 1.9% | 0.342 s | 0.107 s | 0.296 s |
+| 2 | 87.6 MiB | 95.3 MiB | 632.6 MiB | 0.1% | 0.0% | 1.9% | 0.113 s | 0.113 s | 0.292 s |
+| 3 | 87.4 MiB | 97.9 MiB | 649.6 MiB | 0.0% | 0.0% | 2.0% | 0.110 s | 0.110 s | 0.315 s |
+| 4 | 86.7 MiB | 98.1 MiB | 680.0 MiB | 0.0% | 0.0% | 2.0% | 0.109 s | 0.109 s | 0.308 s |
+| 5 | 87.2 MiB | 98.5 MiB | 681.4 MiB | 0.0% | 0.0% | 10.0% | 0.109 s | 0.109 s | 0.296 s |
 
 ### Video playback (1080p, *Spring*)
 
-Median of three alternating runs:
+Median of five alternating runs (`YouTFast 0.13.0`, `YouTFast 0.7.0`, `Electron 44`):
 
-| Playback (1080p, *Spring*) | YouTFast 0.7.0 | Electron 44 + youtube.com |
-|---|---:|---:|
-| Memory (PSS, all processes) | **206 MiB** | 625 MiB |
-| CPU during playback | **13.9%** | 41.2% |
-| Processes | **1** | 8 |
-| First window on screen | **0.5 s** | 0.8 s |
+| Playback (1080p, *Spring*) | YouTFast 0.13.0 | YouTFast 0.7.0 | Electron 44 + youtube.com |
+|---|---:|---:|---:|
+| Memory (PSS, all processes) | **143 MiB** | 163 MiB | 651 MiB |
+| CPU during playback | 5.2% | **5.0%** | 15.2% |
+| Processes | **1** | **1** | 8 |
+| First window on screen | **0.11 s** | 0.13 s | 0.29 s |
 
 All runs:
 
-| Run | YouTFast PSS | Electron PSS | YouTFast CPU | Electron CPU | YouTFast window | Electron window |
-|---|---:|---:|---:|---:|---:|---:|
-| 1 | 206.6 MiB | 621.7 MiB | 13.9% | 40.3% | 1.005 s | 0.808 s |
-| 2 | 206.1 MiB | 625.7 MiB | 14.4% | 41.2% | 0.451 s | 0.756 s |
-| 3 | 202.6 MiB | 625.0 MiB | 13.8% | 41.9% | 0.453 s | 0.694 s |
+| Run | 0.13.0 PSS | 0.7.0 PSS | Electron PSS | 0.13.0 CPU | 0.7.0 CPU | Electron CPU | 0.13.0 window | 0.7.0 window | Electron window |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 142.6 MiB | 162.7 MiB | 651.5 MiB | 5.1% | 5.0% | 15.0% | 0.110 s | 0.129 s | 0.292 s |
+| 2 | 143.0 MiB | 161.0 MiB | 650.9 MiB | 5.1% | 4.9% | 15.2% | 0.109 s | 0.129 s | 0.308 s |
+| 3 | 142.7 MiB | 162.2 MiB | 661.7 MiB | 6.1% | 5.2% | 14.9% | 0.108 s | 0.109 s | 0.299 s |
+| 4 | 146.4 MiB | 166.8 MiB | 648.9 MiB | 5.2% | 4.8% | 15.7% | 0.122 s | 0.126 s | 0.284 s |
+| 5 | 143.3 MiB | 162.7 MiB | 647.7 MiB | 5.2% | 5.1% | 17.4% | 0.123 s | 0.132 s | 0.292 s |
 
-### UI frame cost (`0.7.0`)
+### UI frame cost (`0.13.0`)
 
-Measured with `cargo test --release -p youtfast-ui --lib frame_cost -- --ignored --nocapture --test-threads=1`
-(300 frames per view; UI CPU work per frame, excluding compositor presentation):
+Measured on the Intel Core i5-12500 with
+`cargo test --release --locked -p youtfast-ui --lib frame_cost -- --ignored --nocapture --test-threads=1`
+(300 frames per view; UI CPU work per frame, excluding compositor presentation).
+Allocations per frame are deterministic and directly comparable with `0.7.0`:
 
-| View | Mean | p50 | p95 | Allocations / frame |
-|---|---:|---:|---:|---:|
-| `results` | 0.074 ms | 0.073 ms | 0.089 ms | 388 |
-| `home` | 0.274 ms | 0.269 ms | 0.301 ms | 824 |
-| `watch` | 0.278 ms | 0.271 ms | 0.369 ms | 558 |
-| `notifications` | 0.303 ms | 0.296 ms | 0.338 ms | 697 |
-| `history_search` | 0.447 ms | 0.442 ms | 0.480 ms | 1414 |
-| `history` | 0.453 ms | 0.450 ms | 0.485 ms | 1440 |
+| View | Mean | p50 | p95 | Allocations / frame (`0.13.0`) | Allocations / frame (`0.7.0`) |
+|---|---:|---:|---:|---:|---:|
+| `results` | 0.061 ms | 0.061 ms | 0.063 ms | **339** | 388 |
+| `notifications` | 0.068 ms | 0.064 ms | 0.096 ms | **385** | 697 |
+| `home_for_you` | 0.101 ms | 0.100 ms | 0.108 ms | 573 | — |
+| `history_search` | 0.104 ms | 0.101 ms | 0.110 ms | **490** | 1414 |
+| `watch_later` | 0.106 ms | 0.108 ms | 0.111 ms | 593 | — |
+| `home` | 0.108 ms | 0.107 ms | 0.113 ms | **614** | 824 |
+| `channel_videos` | 0.109 ms | 0.109 ms | 0.112 ms | 583 | — |
+| `history` | 0.110 ms | 0.107 ms | 0.118 ms | **523** | 1440 |
+| `palette_open` | 0.130 ms | 0.130 ms | 0.134 ms | 758 | — |
+| `playlists` | 0.130 ms | 0.131 ms | 0.133 ms | 1861 | — |
+| `watch` | 0.170 ms | 0.167 ms | 0.179 ms | **472** | 558 |
+| `subscriptions` | 0.173 ms | 0.176 ms | 0.181 ms | 695 | — |
+| `watch_rich` | 0.186 ms | 0.183 ms | 0.198 ms | 515 | — |
 
-## Previous baseline (2026-10-17 — 0.1.0)
+## Previous baselines (laptop: AMD Ryzen 7 7735HS / Radeon 680M)
 
-Setup: same laptop, Hyprland 0.56, YouTFast 0.1.0 release binary, Electron 44.8 (`296 MB`).
-Median of three alternating runs on the search results page:
+Earlier sessions ran on a different machine — AMD Ryzen 7 7735HS (16 threads),
+Radeon 680M (Mesa `radeonsi`, which links `libLLVM` into OpenGL processes),
+6 GiB RAM visible to the system, Arch Linux, Hyprland 0.56 — so their absolute
+numbers are not directly comparable with the Intel desktop session above.
+
+### `0.7.0` (2026-11-12)
+
+Median of three alternating runs (YouTFast `0.7.0` release binary, `mpv 0.41.0`,
+`yt-dlp 2026.08.19`, Electron `44.10.2` / `301.24 MiB`):
+
+| Metric | YouTFast 0.7.0 | Electron 44 + youtube.com |
+|---|---:|---:|
+| Search: memory (PSS, all processes) | **136 MiB** | 662 MiB |
+| Search: CPU while idle | **0.0%** | 5.6% |
+| Playback (1080p): memory (PSS) | **206 MiB** | 625 MiB |
+| Playback (1080p): CPU | **13.9%** | 41.2% |
+| Processes | **1** | 8 |
+| First window on screen | **0.5 s** | 0.7 s |
+
+UI frame cost on the laptop (`0.7.0`): `results` 0.074 ms (388 allocs), `home`
+0.274 ms (824), `watch` 0.278 ms (558), `notifications` 0.303 ms (697),
+`history_search` 0.447 ms (1414), `history` 0.453 ms (1440).
+
+### `0.1.0` (2026-10-17)
+
+Same laptop, YouTFast `0.1.0` release binary (`31 MB`), Electron `44.8`
+(`296 MB`), median of three alternating runs on the search results page:
 
 | Search results page | YouTFast 0.1.0 | Electron 44 + youtube.com |
 |---|---:|---:|
@@ -92,30 +165,31 @@ Median of three alternating runs on the search results page:
 | CPU while idle on the page | **0%** | 18% |
 | Processes | **1** | 8 |
 | First window on screen | 1.1 s | **0.4 s** |
-| On disk | **31 MB** binary (13 MB download) | 296 MB Electron runtime |
-
-All `0.1.0` runs:
-
-| Run | YouTFast PSS | Electron PSS | YouTFast CPU | Electron CPU | YouTFast window | Electron window |
-|---|---:|---:|---:|---:|---:|---:|
-| 1 | 160.9 MiB | 658.4 MiB | 0.0% | 19.0% | 0.84 s | 0.43 s |
-| 2 | 161.0 MiB | 668.3 MiB | 0.0% | 18.4% | 1.14 s | 0.46 s |
-| 3 | 159.5 MiB | 607.7 MiB | 0.0% | 7.7% | 1.60 s | 0.42 s |
 
 ## Reading the numbers
 
-- Dropping RustyPipe in `0.7.0` (`#91`) for the in-tree InnerTube client
-  reduced search-page RSS/PSS (`161 → 136 MiB`) and binary size (`31 → 29 MB`),
-  bringing memory usage to roughly **4.9× less** than Electron on search results.
-- On 1080p playback (*Spring*), YouTFast uses libmpv inside the same single
-  process (`206 MiB`, `13.9%` CPU) instead of eight Chromium/renderer/GPU
-  processes (`625 MiB`, `41.2%` CPU): about **3.0× less** memory and CPU.
-- Electron's idle CPU on search results comes from the page itself (animated
-  previews and top-slot ads), so it varies with what YouTube serves (`4.9%–28.4%`
-  in the `0.7.0` session, `7.7%–19.0%` in `0.1.0`). YouTFast stays at `0.0%`
-  once idle.
-- YouTFast's disk figure excludes the system libmpv/FFmpeg and yt-dlp it uses;
-  the Flatpak bundles them. Most Electron apps ship their own copy of the
+- Comparing `0.7.0` and `0.13.0` on the **same machine** isolates software
+  changes from the Mesa `radeonsi` (`libLLVM`) vs Intel `iris` driver
+  difference. Between `0.7.0` and `0.13.0`, search PSS dropped by **11%**
+  (`98 → 87 MiB`) and 1080p playback PSS dropped by **12%** (`163 → 143 MiB`),
+  reflecting Linux/glibc allocator tuning (`M_MMAP_THRESHOLD` and bounded
+  arenas in `0.11.0`) and workspace memory/allocation work (`0.13.0`), even as
+  new features (downloads, device sync, warm video tabs, command palette) grew
+  the stripped binary from `29 MB` to `34 MB`.
+- Against Electron `44.9.3` on the same desktop, YouTFast `0.13.0` uses roughly
+  **7.4× less memory** on search results (`87` vs `650 MiB`) and **4.6× less
+  memory** during 1080p playback (`143` vs `651 MiB`), with **2.9× less CPU**
+  during playback (`5.2%` vs `15.2%`).
+- Electron's idle CPU on search results stays around `1.9%–2.0%` on clean
+  pages and spikes when YouTube serves an auto-playing top-slot sponsored ad
+  (run 5, `10.0%`, confirmed in its screenshot). YouTFast stays at `0.0%` once
+  idle.
+- UI frame allocations fell by **13%–65%** across every view shared with
+  `0.7.0` (`history` `1440 → 523`, `history_search` `1414 → 490`,
+  `notifications` `697 → 385`), keeping even large-library views below
+  `0.19 ms` per frame.
+- YouTFast's disk figure excludes the system libmpv/FFmpeg, yt-dlp and Deno it
+  uses; the Flatpak bundles them. Most Electron apps ship their own copy of the
   runtime instead of sharing the system one.
 
 ## Reproduce
@@ -127,20 +201,27 @@ screen is untouched:
 ```sh
 hyprctl output create headless YTSHOT
 hyprctl eval 'hl.monitor({ output = "YTSHOT", mode = "1920x1080@60", position = "0x5000", scale = 1 })'
-hyprctl eval 'hl.window_rule({ match = { class = "^(youtfast|yt-electron-bench|electron)$" }, workspace = "1 silent", fullscreen = true })'
-# Move an empty workspace 1 to YTSHOT if Hyprland did not put it there.
+ws=$(hyprctl monitors all -j | python3 -c 'import json,sys; print(next(m["activeWorkspace"]["id"] for m in json.load(sys.stdin) if m["name"]=="YTSHOT"))')
+hyprctl eval "hl.window_rule({ match = { class = \"^(youtfast|yt-electron-bench|electron)$\" }, workspace = \"${ws} silent\", fullscreen = true })"
 
 profile=$(mktemp -d)
-XDG_CONFIG_HOME=$profile/config XDG_DATA_HOME=$profile/data \
-XDG_CACHE_HOME=$profile/cache XDG_STATE_HOME=$profile/state \
-  python3 tools/benchmark/bench.py youtfast 10 20 -- ./youtfast "blender open movie"
+python3 tools/benchmark/bench.py youtfast 10 20 --shot search-youtfast.png -- \
+  env XDG_CONFIG_HOME=$profile/config XDG_DATA_HOME=$profile/data \
+      XDG_CACHE_HOME=$profile/cache XDG_STATE_HOME=$profile/state \
+      ./youtfast "blender open movie"
 
 BENCH_URL='https://www.youtube.com/results?search_query=blender+open+movie' \
-  python3 tools/benchmark/bench.py electron 10 20 -- \
+  python3 tools/benchmark/bench.py electron 10 20 --shot search-electron.png -- \
   electron --ozone-platform=wayland --user-data-dir="$(mktemp -d)" tools/benchmark/electron-app
 
 hyprctl output remove YTSHOT
 ```
+
+For playback, pass `25 20` and `https://www.youtube.com/watch?v=WhWc3b3KhnY`.
+If another YouTFast window is already open on the desktop, also give the child
+an isolated `XDG_RUNTIME_DIR` (with symlinks to `pipewire-0`, `pulse`, `bus`
+and an absolute `WAYLAND_DISPLAY`) so the single-instance lock does not hand
+the launch over to the running copy.
 
 The Lua `hyprctl eval` lines match Hyprland 0.56 with a Lua configuration; older
 versions use `hyprctl keyword monitor` and `windowrule` instead.
@@ -168,8 +249,9 @@ binary, its libraries, Mesa's drivers and the installed fonts from the page
 cache ([`evict.py`](../tools/benchmark/startup/evict.py)), as after a while
 without opening the app on a machine short of memory.
 
-Same machine, `0.7.0` official release binary on 2026-11-12 (4 runs each,
-median and min–max in milliseconds; *files out of memory* evicted `1,181` files):
+AMD Ryzen 7 7735HS laptop, `0.7.0` official release binary on 2026-11-12 (4 runs
+each, median and min–max in milliseconds; *files out of memory* evicted `1,181`
+files):
 
 | Scenario (`0.7.0`) | Libraries loaded | First frame | Content drawn | Last thumbnail | Content → last thumb | TLS connections |
 |---|---:|---:|---:|---:|---:|---:|
@@ -186,7 +268,7 @@ First-frame latency (`355–376 ms` warm on the release binary vs `153–172 ms`
 the local October build) reflects both three weeks of feature growth and host
 stack updates across separate test dates.
 
-Earlier comparison on the same machine, 2026-10-17. Before is 0.1.0, after is the change that
+Earlier comparison on the same laptop, 2026-10-17. Before is 0.1.0, after is the change that
 looks for the installed fonts on a thread and reads kept thumbnails without a
 download turn; both built locally with the release profile and run
 alternately. Median (minimum–maximum) in milliseconds, 4 or 5 runs each:

@@ -29,7 +29,7 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             .filter(|entry| {
                 entry
                     .device
-                    .and_then(|idx| state.library.history.get(idx))
+                    .and_then(|idx| state.library.history().get(idx))
                     .is_some_and(|w| w.position > 0.0)
             })
             .count();
@@ -55,19 +55,25 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 actions.push(Action::SetHistoryQuery(query));
             }
             if source != Some(Source::Account)
-                && !state.library.history.is_empty()
-                && widgets::button(
-                    ui,
-                    palette,
-                    tr(locale, "Clear history").as_ref(),
-                    widgets::ButtonStyle::Normal,
+                && !state.library.history().is_empty()
+                && widgets::confirm_clear(
+                    widgets::button(
+                        ui,
+                        palette,
+                        tr(locale, "Clear history").as_ref(),
+                        widgets::ButtonStyle::Normal,
+                    )
+                    .on_hover_text(
+                        tr(locale, "Clear this device's history and resume positions").as_ref(),
+                    ),
+                    locale,
+                    "Clear this device's history and resume positions",
                 )
-                .on_hover_text(
-                    tr(locale, "Clear this device's history and resume positions").as_ref(),
-                )
-                .clicked()
             {
                 actions.push(Action::ClearHistory);
+            }
+            if !cache.entries.is_empty() {
+                results::select_toggle(ui, state, actions);
             }
             if in_progress > 0 {
                 toolbar_summary(
@@ -82,6 +88,9 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 );
             }
         });
+        if !cache.entries.is_empty() {
+            results::selection_bar(ui, state, actions);
+        }
         if account {
             match &state.account_history {
                 Listing::Loading => results::loading(ui, state, "history"),
@@ -113,7 +122,8 @@ pub fn history(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
         let now = util::now();
         // Each day's videos as a grid of cards, like the other pages; the
         // cards are one height, so only the rows that show are drawn.
-        let show_remove = source != Some(Source::Account) || state.merged_history();
+        let show_remove =
+            !state.is_selecting() && (source != Some(Source::Account) || state.merged_history());
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
@@ -203,13 +213,13 @@ fn history_card(
         let mut note = trf(
             locale,
             "Watched {age}",
-            &[("age", util::ago(watched.at, now, locale))],
+            &[("age", &util::ago(watched.at, now, locale))],
         );
         if watched.position > 0.0 {
             note.push_str(&trf(
                 locale,
                 " · left at {time}",
-                &[("time", util::duration(watched.position))],
+                &[("time", &util::duration(watched.position))],
             ));
         }
         note
@@ -238,7 +248,7 @@ fn history_card(
         if selected && state.cursor_moved {
             response.clone().scroll_to_me(None);
         }
-        widgets::video_interactions(ui, &response, state, video, actions);
+        widgets::video_interactions_at(ui, &response, state, video, Some(index), actions);
         if !(controls && row.device.is_some()) {
             return;
         }
@@ -295,11 +305,11 @@ mod tests {
                     ..Default::default()
                 };
                 state.settings.history_sync = HistorySync::Merged;
-                state.library.history = vec![Watched {
+                state.library.set_history(vec![Watched {
                     video: Video::from_id("device-only".into()),
                     at: 0,
                     position: 0.0,
-                }];
+                }]);
                 let mut output = ctx.run_ui(
                     egui::RawInput {
                         screen_rect: Some(Rect::from_min_size(
@@ -372,11 +382,11 @@ mod tests {
         let mut local = Video::from_id("shared".into());
         local.title = "Local title".into();
         local.duration = Some(100.0);
-        state.library.history = vec![Watched {
+        state.library.set_history(vec![Watched {
             video: local,
             at: 0,
             position: 42.0,
-        }];
+        }]);
         assert_eq!(state.history_source(), None);
         assert_eq!(state.source(), Source::Account);
         let mut output = ctx.run_ui(
@@ -418,13 +428,13 @@ mod tests {
             ctx.enable_accesskit();
             youtfast_appearance::theme::install_fonts(&ctx);
             let mut state = State::default();
-            state.library.history = (0..5)
+            state.library.set_history((0..5)
                 .map(|index| Watched {
                     video: Video::from_id(format!("history{index:04}")),
                     at: 0,
                     position: 0.0,
                 })
-                .collect();
+                .collect());
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 2400.0))),

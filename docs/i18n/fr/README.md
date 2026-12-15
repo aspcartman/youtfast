@@ -103,20 +103,21 @@ restent locaux. [En savoir plus sur les comptes et les données stockées](user-
 ## Plus léger qu'un site web dans une fenêtre
 
 Beaucoup d'« applications YouTube pour ordinateur » ne sont que le site web
-dans Electron. Mesuré sur un même ordinateur portable Linux avec les mêmes
-résultats de recherche (`"blender open movie"`) et la lecture en 1080p de
-*Spring*, en plein écran, sans être connecté
-([méthode, toutes les mesures et réserves](../../benchmarks.md)) :
+dans Electron. Mesuré sur un même ordinateur de bureau Linux (médiane de 5
+exécutions alternées) avec les mêmes résultats de recherche
+(`"blender open movie"`) et la lecture en 1080p de *Spring*, en plein écran,
+sans être connecté
+([méthode, toutes les mesures, comparaison avec 0.7.0 et réserves](../../benchmarks.md)) :
 
-| | YouTFast 0.7.0 | Electron 44 + youtube.com |
+| | YouTFast 0.13.0 | Electron 44 + youtube.com |
 |---|---:|---:|
-| Recherche : mémoire (PSS, tous les processus) | **136 Mio** | 662 Mio |
-| Recherche : processeur au repos | **0,0 %** | 5,6 % d'un cœur |
-| Lecture (1080p) : mémoire | **206 Mio** | 625 Mio |
-| Lecture (1080p) : processeur | **13,9 %** | 41,2 % d'un cœur |
+| Recherche : mémoire (PSS, tous les processus) | **87 Mio** | 650 Mio |
+| Recherche : processeur au repos | **0,0 %** | 2,0 % d'un cœur |
+| Lecture (1080p) : mémoire | **143 Mio** | 651 Mio |
+| Lecture (1080p) : processeur | **5,2 %** | 15,2 % d'un cœur |
 | Processus | **1** | 8 |
-| Première fenêtre à l'écran | **0,5 s** | 0,7 s |
-| Sur le disque | **29 Mo** (13 Mo à télécharger) | 316 Mo (301 Mio) pour le seul environnement d'exécution |
+| Première fenêtre à l'écran | **0,11 s** | 0,30 s |
+| Sur le disque | **34 Mo** (16 Mo à télécharger) | 319 Mo (304 Mio) pour le seul environnement d'exécution |
 
 Les mesures provenant d'autres machines sont les bienvenues.
 

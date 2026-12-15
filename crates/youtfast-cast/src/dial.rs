@@ -30,14 +30,18 @@ pub(super) fn valid_endpoint(endpoint: &Url, host: IpAddr) -> bool {
         && endpoint.path().ends_with("/YouTube")
 }
 
-fn client() -> Result<Client, Error> {
-    youtfast_youtube::innertube::http()
+static HTTP: std::sync::LazyLock<Option<Client>> = std::sync::LazyLock::new(|| {
+    reqwest::ClientBuilder::new()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(2))
         .timeout(Duration::from_secs(4))
         .build()
-        .map_err(|_| Error::Unavailable)
+        .ok()
+});
+
+fn client() -> Result<Client, Error> {
+    HTTP.clone().ok_or(Error::Unavailable)
 }
 
 async fn body(mut response: reqwest::Response) -> Result<Vec<u8>, Error> {
@@ -60,7 +64,7 @@ struct AppInfo {
 fn app_info(bytes: &[u8]) -> Result<AppInfo, Error> {
     let mut reader = quick_xml::Reader::from_reader(bytes);
     reader.config_mut().trim_text(true);
-    let mut tag = Vec::new();
+    let mut tag = String::new();
     let mut name = String::new();
     let mut info = AppInfo {
         state: String::new(),
@@ -70,8 +74,9 @@ fn app_info(bytes: &[u8]) -> Result<AppInfo, Error> {
     loop {
         match reader.read_event().map_err(|_| Error::InvalidResponse)? {
             Event::Start(element) | Event::Empty(element) => {
-                tag = element.local_name().as_ref().to_vec();
-                if tag == b"link" {
+                tag.clear();
+                tag.push_str(element.local_name().as_ref());
+                if tag == "link" {
                     let mut relation = None;
                     let mut href = None;
                     for attribute in element.attributes() {
@@ -81,8 +86,8 @@ fn app_info(bytes: &[u8]) -> Result<AppInfo, Error> {
                             .map_err(|_| Error::InvalidResponse)?
                             .into_owned();
                         match attribute.key.as_ref() {
-                            b"rel" => relation = Some(value),
-                            b"href" => href = Some(value),
+                            "rel" => relation = Some(value),
+                            "href" => href = Some(value),
                             _ => {}
                         }
                     }
@@ -92,13 +97,12 @@ fn app_info(bytes: &[u8]) -> Result<AppInfo, Error> {
                 }
             }
             Event::Text(text) => {
-                let decoded = text.decode().map_err(|_| Error::InvalidResponse)?;
                 let text =
-                    quick_xml::escape::unescape(&decoded).map_err(|_| Error::InvalidResponse)?;
-                match tag.as_slice() {
-                    b"name" => name = text.into_owned(),
-                    b"state" => info.state = text.into_owned(),
-                    b"screenId" => info.screen = text.into_owned(),
+                    quick_xml::escape::unescape(&text).map_err(|_| Error::InvalidResponse)?;
+                match tag.as_str() {
+                    "name" => name = text.into_owned(),
+                    "state" => info.state = text.into_owned(),
+                    "screenId" => info.screen = text.into_owned(),
                     _ => {}
                 }
             }
@@ -120,6 +124,11 @@ async fn info(client: &Client, endpoint: &Url, host: IpAddr) -> Result<AppInfo, 
     if !valid_endpoint(endpoint, host) {
         return Err(Error::InvalidRequest);
     }
+    status(client, endpoint).await
+}
+
+/// The app's status at an endpoint [`valid_endpoint`] already accepted.
+async fn status(client: &Client, endpoint: &Url) -> Result<AppInfo, Error> {
     let response = client
         .get(endpoint.clone())
         .header("Origin", ORIGIN)
@@ -208,15 +217,23 @@ pub(super) async fn running_screen(endpoint: &Url, host: IpAddr) -> Result<Optio
 
 pub(super) async fn launch(endpoint: &Url, host: IpAddr) -> Result<String, Error> {
     let client = client()?;
-    let app = info(&client, endpoint, host).await?;
+    if !valid_endpoint(endpoint, host) {
+        return Err(Error::InvalidRequest);
+    }
+    launch_at(&client, endpoint).await
+}
+
+/// [`launch`] at an endpoint [`valid_endpoint`] already accepted.
+async fn launch_at(client: &Client, endpoint: &Url) -> Result<String, Error> {
+    let app = status(client, endpoint).await?;
     // A previous remote can leave a queued video behind the TV's login screen.
     // Start a fresh receiver before creating our Lounge session. DIAL makes the
     // stop link optional: without one, the launch below reaches the running app.
     if app.state != "stopped" && app.stop.is_some() {
-        stop(endpoint, host).await?;
+        stop_at(client, endpoint).await?;
         let mut stopped = false;
         for _ in 0..10 {
-            if info(&client, endpoint, host).await?.state == "stopped" {
+            if status(client, endpoint).await?.state == "stopped" {
                 stopped = true;
                 break;
             }
@@ -243,7 +260,7 @@ pub(super) async fn launch(endpoint: &Url, host: IpAddr) -> Result<String, Error
     }
     // Starting a TV app can take considerably longer than a Cast receiver.
     for _ in 0..30 {
-        if let Ok(app) = info(&client, endpoint, host).await
+        if let Ok(app) = status(client, endpoint).await
             && !app.screen.is_empty()
         {
             return Ok(app.screen);
@@ -255,7 +272,15 @@ pub(super) async fn launch(endpoint: &Url, host: IpAddr) -> Result<String, Error
 
 pub(super) async fn stop(endpoint: &Url, host: IpAddr) -> Result<(), Error> {
     let client = client()?;
-    let app = info(&client, endpoint, host).await?;
+    if !valid_endpoint(endpoint, host) {
+        return Err(Error::InvalidRequest);
+    }
+    stop_at(&client, endpoint).await
+}
+
+/// [`stop`] at an endpoint [`valid_endpoint`] already accepted.
+async fn stop_at(client: &Client, endpoint: &Url) -> Result<(), Error> {
+    let app = status(client, endpoint).await?;
     if app.state == "stopped" {
         return Ok(());
     }
@@ -502,131 +527,4 @@ fn locations(reply: &[u8], source: IpAddr) -> Vec<Url> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_the_running_instance_link_can_stop_the_app() {
-        let app = app_info(br#"<service><name>YouTube</name><state>running</state><link href="run" rel="run"/><link rel="help" href="help"/></service>"#).unwrap();
-        assert_eq!(app.stop.as_deref(), Some("run"));
-        let app = app_info(
-            br#"<service><name>YouTube</name><state>running</state><link href="help"/></service>"#,
-        )
-        .unwrap();
-        assert!(app.stop.is_none());
-    }
-
-    #[test]
-    fn dial_status_accepts_namespaces_and_never_treats_an_uninstalled_app_as_a_target() {
-        let app = app_info(br#"<service xmlns="urn:dial-multiscreen-org:schemas:dial"><name>YouTube</name><state>running</state><link rel="run" href="run"/><additionalData><screenId>synthetic-screen</screenId></additionalData></service>"#).unwrap();
-        assert_eq!(app.state, "running");
-        assert_eq!(app.screen, "synthetic-screen");
-        assert_eq!(app.stop.as_deref(), Some("run"));
-        assert!(app_info(b"<service><name>Other</name><state>running</state></service>").is_err());
-        assert!(
-            app_info(b"<service><name>YouTube</name><state>installable</state></service>").is_err()
-        );
-        let app =
-            app_info(b"<service><name>YouTube</name><state>stopped</state></service>").unwrap();
-        assert!(app.screen.is_empty());
-    }
-
-    #[test]
-    fn endpoints_stay_on_the_selected_private_ip_without_credentials_or_redirects() {
-        let host = "192.168.1.20".parse().unwrap();
-        assert!(valid_endpoint(
-            &Url::parse("http://192.168.1.20:8080/ws/apps/YouTube").unwrap(),
-            host
-        ));
-        for url in [
-            "http://example.com/apps/YouTube",
-            "http://192.168.1.21/apps/YouTube",
-            "http://synthetic@192.168.1.20/apps/YouTube",
-            "http://192.168.1.20/apps/YouTube?token=synthetic",
-            "file:///apps/YouTube",
-        ] {
-            assert!(!valid_endpoint(&Url::parse(url).unwrap(), host));
-        }
-        assert!(!valid_endpoint(
-            &Url::parse("http://127.0.0.1/apps/YouTube").unwrap(),
-            "127.0.0.1".parse().unwrap()
-        ));
-    }
-
-    #[test]
-    fn search_replies_only_yield_plain_descriptions_on_the_replying_address() {
-        let source: IpAddr = "192.168.1.20".parse().unwrap();
-        let reply = b"HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nlocation: http://192.168.1.20:36866/description.xml\r\nST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n";
-        assert_eq!(
-            locations(reply, source),
-            [Url::parse("http://192.168.1.20:36866/description.xml").unwrap()]
-        );
-        for location in [
-            "http://192.168.1.21:8060/dial/dd.xml",
-            "https://192.168.1.20/description.xml",
-            "http://synthetic@192.168.1.20/description.xml",
-            "http://192.168.1.20/description.xml?token=synthetic",
-        ] {
-            let reply = format!("HTTP/1.1 200 OK\r\nLOCATION: {location}\r\n\r\n");
-            assert!(locations(reply.as_bytes(), source).is_empty(), "{location}");
-        }
-    }
-
-    #[test]
-    fn an_app_without_a_stop_link_is_still_a_target() {
-        // DIAL makes the stop link optional; launch then skips the stop.
-        let app = app_info(
-            b"<service><name>YouTube</name><state>running</state><additionalData><screenId>synthetic</screenId></additionalData></service>",
-        )
-        .unwrap();
-        assert!(app.stop.is_none());
-        assert_eq!(app.screen, "synthetic");
-    }
-
-    #[tokio::test]
-    #[ignore = "manual authorized TV playback; set YOUTFAST_TEST_TV_IP"]
-    async fn live_youtube_dial_playback_and_controls() {
-        let host: IpAddr = std::env::var("YOUTFAST_TEST_TV_IP")
-            .unwrap()
-            .parse()
-            .unwrap();
-        let found = discover().await.unwrap();
-        eprintln!(
-            "DIAL discovery includes requested TV: {}",
-            found.iter().any(|device| device.host == host)
-        );
-        let device = find(host).await.unwrap();
-        let Protocol::YouTube { endpoint } = device.protocol else {
-            unreachable!()
-        };
-        let screen = launch(&endpoint, host).await.unwrap();
-        let mut lounge = crate::lounge::Session::connect(
-            &screen,
-            &youtfast_youtube::backoff::RequestGate::default(),
-        )
-        .await
-        .unwrap();
-        lounge.play("jNQXAC9IVRw", 0).await.unwrap();
-        eprintln!("Requested video confirmed playing");
-        lounge.control(super::super::Control::Pause).await.unwrap();
-        eprintln!("Pause sent");
-        lounge
-            .control(super::super::Control::Forward)
-            .await
-            .unwrap();
-        lounge.control(super::super::Control::Rewind).await.unwrap();
-        eprintln!("Relative seeks sent");
-        lounge
-            .control(super::super::Control::VolumeDown)
-            .await
-            .unwrap();
-        lounge
-            .control(super::super::Control::VolumeUp)
-            .await
-            .unwrap();
-        eprintln!("Volume controls sent and restored");
-        lounge.control(super::super::Control::Play).await.unwrap();
-        stop(&endpoint, host).await.unwrap();
-        eprintln!("DIAL stop completed");
-    }
-}
+mod tests;

@@ -22,6 +22,15 @@ fn mini_control(response: egui::Response, id: egui::Id) -> bool {
     response.clicked()
 }
 
+const MINI_RECT_ID: &str = "mini-player-shown-rect";
+
+/// The miniplayer window's rectangle when it was drawn on the current frame.
+pub(crate) fn active_rect(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data(|data| data.get_temp::<(u64, Rect)>(egui::Id::unique(MINI_RECT_ID)))
+        .filter(|(frame, _)| *frame == ctx.cumulative_frame_nr())
+        .map(|(_, rect)| rect)
+}
+
 /// The corner player other pages show while a video is open: a rounded
 /// video box with play, close and back-to-the-page over it on hover, and a
 /// thin progress line along its bottom edge. A click on the picture goes
@@ -34,7 +43,7 @@ pub fn mini(
     actions: &mut Vec<Action>,
 ) {
     let locale: Locale = state.settings.language;
-    let (Some(_watching), Some(status)) = (&state.watching, status) else {
+    let (Some(watching), Some(status)) = (&state.watching, status) else {
         return;
     };
     if status.idle {
@@ -55,12 +64,12 @@ pub fn mini(
             spread: 0,
             color: Color32::from_black_alpha(150),
         });
-    egui::Window::new(tr(locale, "Miniplayer"))
+    let shown = egui::Window::new(tr(locale, "Miniplayer"))
         .id(egui::Id::unique("mini-player"))
         .title_bar(false)
         .frame(frame)
         .default_pos(position)
-        .default_width(width)
+        .default_size(vec2(width, height))
         .min_width(200.0)
         .max_width((ctx.content_rect().width() - 32.0).max(200.0))
         .resizable([true, false])
@@ -79,16 +88,6 @@ pub fn mini(
             });
             picture_rounded(ui, rect, radius, state, Some(status), surface);
             video_context_menu(&response, state, status, actions);
-            // The part played, along the picture's bottom edge.
-            progress_strip(
-                ui,
-                rect,
-                pic_r,
-                status.position,
-                status.duration,
-                state.watching_live(),
-                palette.accent,
-            );
             let mut control_clicked = false;
             let mini_controls = egui::Id::unique("mini-player-control-focus");
             let keyboard_focus = keyboard_video_focus(&response);
@@ -104,6 +103,19 @@ pub fn mini(
                     radius,
                     Color32::from_black_alpha((120.0 * overlay_fade) as u8),
                 );
+            }
+            // The part played, along the picture's bottom edge.
+            if let Some(action) = progress_strip(
+                ui,
+                rect,
+                pic_r,
+                status.position,
+                status.duration,
+                state.watching_live(),
+                palette.accent,
+            ) {
+                control_clicked = true;
+                actions.push(action);
             }
             if controls_visible {
                 ctx.data_mut(|data| data.insert_temp(mini_controls, Vec::<egui::Id>::new()));
@@ -133,6 +145,37 @@ pub fn mini(
                 {
                     control_clicked = true;
                     actions.push(Action::TogglePause);
+                }
+                let mute = rect.right_top() + vec2(-52.0, 20.0);
+                let (icon, hint) =
+                    super::controls::volume_icon(status.muted, status.volume, locale);
+                if over
+                    .scope_builder(place(18.0, mute), |ui| {
+                        mini_control(
+                            crate::widgets::icon_button(ui, icon, 18.0, &hint),
+                            mini_controls,
+                        )
+                    })
+                    .inner
+                {
+                    control_clicked = true;
+                    actions.push(Action::ToggleMute);
+                }
+                if ui.rect_contains_pointer(rect) {
+                    let title = Rect::from_min_max(
+                        rect.left_top() + vec2(74.0, 5.0),
+                        rect.right_top() + vec2(-74.0, 35.0),
+                    );
+                    over.put(
+                        title,
+                        egui::Label::new(
+                            egui::RichText::new(state.display_title(watching))
+                                .font(theme::medium(13.0))
+                                .color(Color32::WHITE),
+                        )
+                        .truncate()
+                        .selectable(false),
+                    );
                 }
                 let previous = state.previous_video();
                 let next = state.next_video();
@@ -246,6 +289,12 @@ pub fn mini(
                 actions.push(Action::ReturnToWatch);
             }
         });
+    if let Some(inner) = shown {
+        let frame = ctx.cumulative_frame_nr();
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique(MINI_RECT_ID), (frame, inner.response.rect))
+        });
+    }
 }
 
 #[cfg(test)]

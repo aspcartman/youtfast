@@ -50,13 +50,28 @@ a patch release instead of replacing downloads.
    reuses full CI and builds every candidate on hosted runners without creating
    a release. Download artifacts before their seven-day retention expires.
    See [Actions policy](docs/actions.md).
-5. Inspect all packages and complete [platform QA](docs/distribution.md).
+5. Inspect all packages and complete the platform review below.
    Windows/macOS also need matching native dependency sources, patches, build
    instructions and notices; inventories are not sufficient. If a required
    platform fails, fix it and repeat; do not silently drop it.
 6. After approval, create an annotated tag on the validated commit and push
    that tag. Never move an existing distributed tag. Automatic tag jobs run
    only when public or opted in with `YOUTFAST_AUTOMATIC_CI=true`.
+
+### Platform review
+
+The default is [interactive clean-machine QA](docs/distribution.md#required-clean-machine-qa).
+For a maintenance patch on existing platforms, the maintainer may approve a
+release-specific exception for unavailable interactive environments, provided
+the patch does not add a platform, change an OS baseline or change the
+installation or update path. Record the approval, candidate commit, completed
+checks and untested platforms or workflows in the release PR. Disclose the
+omissions in the release notes; keep the outstanding qualification work open.
+
+An exception does not waive the hosted builds and smoke tests, package and
+checksum inspection, privacy review, corresponding sources and notices, or
+review of the final tag build. Fix any known release-blocking regression;
+never treat automated tests as interactive qualification.
 
 For a future authorized tag operation, with the validated commit selected:
 
@@ -77,7 +92,7 @@ Review the **tag build's** artifacts again: they are rebuilt, not the same bytes
 as an earlier dry run. Review the matching native source archives and
 notices produced by the platform collectors. If attachments need correction,
 recompute `checksums.txt` to cover the final inventory and verify it. Keep the
-draft unpublished while any privacy, source or platform gate is pending.
+draft unpublished while any required privacy, source or platform review is pending.
 Collectors fail on missing or mismatched source identities. A successful
 collection still requires a license/build review; do not treat it as a legal
 completeness certification.
@@ -145,7 +160,7 @@ package (`youtfast-X.Y.Z-1-x86_64.pkg.tar.zst`) and `checksums.txt`.
 |---|---|
 | `x86_64-unknown-linux-gnu.tar.gz` | Ubuntu 24.04/glibc 2.39+ baseline; system libmpv |
 | `x86_64.flatpak` | Freedesktop 25.08 runtime; sandboxed app/native components |
-| `flatpak-sources.flatpak` | Flatpak builder's exported corresponding sources |
+| `flatpak-sources.flatpak` | Flatpak builder's exported manifest and pinned build inputs, including upstream Deno/EJS source archives |
 | `x86_64-pc-windows-gnu.zip` | Windows portable executable, imported DLL closure, notices/inventory |
 | `x86_64-windows-setup.exe` | Per-user NSIS Windows setup installer built from the verified Windows bundle |
 | `aarch64-apple-darwin.zip` | macOS 15+ Apple Silicon app, dylibs, notices/inventory |
@@ -159,9 +174,10 @@ package (`youtfast-X.Y.Z-1-x86_64.pkg.tar.zst`) and `checksums.txt`.
 
 `checksums.txt` covers assembled candidates. Final publication must also contain
 reviewed Windows/macOS native source archives and their digests, now required
-by the assembly job. Sources contain
-no Git history, raw reports, cookies or user files. GitHub's automatic tag source
-ZIP does **not** replace the source-with-dependencies or native source assets.
+by the assembly job. Application source archives omit Git history, raw reports,
+cookies and user files; native-source exports may include pinned upstream Git
+checkouts. GitHub's automatic tag source ZIP does **not** replace the
+source-with-dependencies or native source assets.
 
 Installation, architecture limits, external yt-dlp/Deno requirements and signing
 status are in [distribution.md](docs/distribution.md). Native archives are

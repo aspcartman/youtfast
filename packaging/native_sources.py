@@ -16,11 +16,15 @@ import tarfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from release import ROOT, check
 
 MAX_SOURCE_BYTES = 1024 * 1024 * 1024
+MACOS_SOURCE_NOTICES = {
+    "glib": ("COPYING", "LICENSES/"),
+    "libunibreak": ("LICENCE",),
+}
 
 
 def run(*args, env=None):
@@ -208,6 +212,46 @@ def matching_brew_version(formula):
     return version
 
 
+def copy_macos_source_notices(archive, checksum, destination, required):
+    """Copy upstream notices missing from the Homebrew keg, not the source tree."""
+    with archive.open("rb") as handle:
+        if hashlib.file_digest(handle, "sha256").hexdigest() != checksum:
+            raise ValueError(f"Source digest mismatch for {destination.name} notices")
+    missing = set(required)
+    copied = set()
+    aliases = {}
+    with tarfile.open(archive, "r|*") as source:
+        for member in source:
+            path = PurePosixPath(member.name)
+            if path.is_absolute() or ".." in path.parts:
+                continue
+            relative = PurePosixPath(*path.parts[1:]).as_posix()
+            for name in required:
+                if relative != name and not (name.endswith("/") and relative.startswith(name)):
+                    continue
+                if member.issym():
+                    target = PurePosixPath(relative).parent / member.linkname
+                    aliases[relative] = (target.as_posix(), name)
+                    break
+                if not member.isfile() or not member.size:
+                    break
+                output = destination / relative
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with source.extractfile(member) as notice, output.open("wb") as release_notice:
+                    shutil.copyfileobj(notice, release_notice)
+                copied.add(relative)
+                missing.discard(name)
+                break
+    # GLib's COPYING is a link to its LGPL text. Resolve only among notices
+    # copied from this archive, never through the host's filesystem.
+    for relative, (target, name) in aliases.items():
+        if target in copied:
+            shutil.copyfile(destination / target, destination / relative)
+            missing.discard(name)
+    if missing:
+        raise ValueError(f"Missing upstream notices for {destination.name}: {', '.join(sorted(missing))}")
+
+
 def collect_macos(candidate, output):
     inventory = json.loads((candidate / "native-dependencies.json").read_text())
     recipes = output / "recipes"
@@ -295,8 +339,24 @@ def collect_macos(candidate, output):
         source["fetched_by"] = "upstream-url"
     if not any(path.is_file() for path in (output / "downloads").rglob("*")):
         raise ValueError("Homebrew did not collect source downloads")
+    licenses = candidate / "YouTFast.app/Contents/Resources/licenses"
+    for source in sources:
+        name = source["formula"]
+        required = MACOS_SOURCE_NOTICES.get(name)
+        if required is None:
+            continue
+        if source["fetched_by"] == "upstream-url":
+            archive = output / source["installed_source_path"]
+            checksum = source["installed_source_sha256"]
+        else:
+            archive = Path(run("brew", "--cache", "--build-from-source", name, env=environment).strip())
+            checksum = source["current_source_identity"]
+        archive = archive.resolve()
+        if not archive.is_relative_to(output.resolve() / "downloads"):
+            raise ValueError(f"Source for {name} notices is outside the isolated download cache")
+        copy_macos_source_notices(archive, checksum, licenses / name, required)
     shutil.copy2(candidate / "native-dependencies.json", output / "native-dependencies.json")
-    shutil.copytree(candidate / "YouTFast.app/Contents/Resources/licenses", output / "notices")
+    shutil.copytree(licenses, output / "notices")
     return sources
 
 
@@ -328,12 +388,11 @@ def archive_sources(directory, destination, identities):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=["windows", "macos"])
+    parser = argparse.ArgumentParser(description="Collect matching native sources for a Windows candidate.")
     parser.add_argument("candidate", type=Path)
     args = parser.parse_args()
     current = check()
-    output = ROOT / f"dist/native-sources/youtfast-v{current}-{args.platform}-native-sources"
+    output = ROOT / f"dist/native-sources/youtfast-v{current}-windows-native-sources"
     output.mkdir(parents=True, exist_ok=False)
-    identities = (collect_windows if args.platform == "windows" else collect_macos)(args.candidate, output)
+    identities = collect_windows(args.candidate, output)
     archive_sources(output, ROOT / f"dist/{output.name}.tar.gz", identities)

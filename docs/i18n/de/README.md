@@ -102,19 +102,20 @@ ansehen“ auf dem Gerät bleiben lokal.
 ## Leichter als eine Website im Fenster
 
 Viele „YouTube-Desktop-Apps“ sind die Website in Electron. Gemessen auf einem
-Linux-Laptop mit denselben Suchergebnissen (`"blender open movie"`) und
-1080p-Wiedergabe von *Spring* im Vollbild, abgemeldet
-([Methode, alle Durchläufe und Einschränkungen](../../benchmarks.md)):
+Linux-Desktop (Median aus 5 abwechselnden Durchläufen) mit denselben
+Suchergebnissen (`"blender open movie"`) und 1080p-Wiedergabe von *Spring* im
+Vollbild, abgemeldet
+([Methode, alle Durchläufe, Vergleich mit 0.7.0 und Einschränkungen](../../benchmarks.md)):
 
-| | YouTFast 0.7.0 | Electron 44 + youtube.com |
+| | YouTFast 0.13.0 | Electron 44 + youtube.com |
 |---|---:|---:|
-| Suche: Speicher (PSS, alle Prozesse) | **136 MiB** | 662 MiB |
-| Suche: CPU im Leerlauf | **0,0 %** | 5,6 % eines Kerns |
-| Wiedergabe (1080p): Speicher | **206 MiB** | 625 MiB |
-| Wiedergabe (1080p): CPU | **13,9 %** | 41,2 % eines Kerns |
+| Suche: Speicher (PSS, alle Prozesse) | **87 MiB** | 650 MiB |
+| Suche: CPU im Leerlauf | **0,0 %** | 2,0 % eines Kerns |
+| Wiedergabe (1080p): Speicher | **143 MiB** | 651 MiB |
+| Wiedergabe (1080p): CPU | **5,2 %** | 15,2 % eines Kerns |
 | Prozesse | **1** | 8 |
-| Erstes Fenster auf dem Bildschirm | **0,5 s** | 0,7 s |
-| Auf dem Datenträger | **29 MB** (13 MB Download) | 316 MB (301 MiB) allein die Laufzeitumgebung |
+| Erstes Fenster auf dem Bildschirm | **0,11 s** | 0,30 s |
+| Auf dem Datenträger | **34 MB** (16 MB Download) | 319 MB (304 MiB) allein die Laufzeitumgebung |
 
 Messwerte von anderen Rechnern sind willkommen.
 

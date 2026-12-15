@@ -9,19 +9,20 @@ mod rich_text;
 mod video;
 
 pub use controls::{
-    ButtonStyle, SearchField, TextInputConfig, button, chip, icon_button, icon_text_button,
-    Fold, Mark, SIDEBAR_INSET, label_pill, sidebar_strip, paint_switch, search_field, search_field_with_submit, segmented_control,
-    sidebar_heading, sidebar_row, status_pill, subscribe, text_input, toggle_chip,
+    ButtonStyle, Fold, Mark, SIDEBAR_INSET, SearchField, TextInputConfig, button, chip,
+    icon_button, icon_button_lazy, icon_text_button, label_pill, paint_switch, search_field,
+    search_field_with_submit, segmented_control, segmented_control_if_fits, sidebar_heading,
+    sidebar_row, sidebar_strip, status_pill, subscribe, text_input, toggle_chip,
 };
 pub use playlist::{playlist_card, playlist_card_height, playlist_row};
 pub use rich_text::{rich_text, spans_truncated};
 pub(crate) use video::{
-    device_playlist_checkbox, meta, save_to_playlist_menu, thumbnail, thumbnail_hairline,
-    video_accessible_label, video_thumbnail,
+    device_playlist_checkbox, meta, paint_selection_overlay, save_to_playlist_menu, thumbnail,
+    thumbnail_hairline, video_accessible_label, video_thumbnail,
 };
 pub use video::{
-    short_uv, video_card, video_card_height, video_card_noted, video_interactions, video_row,
-    video_row_large, watched,
+    short_uv, video_card, video_card_height, video_card_noted, video_interactions,
+    video_interactions_at, video_row, video_row_large, watched,
 };
 
 use youtfast_i18n::{Locale, format as trf, gettext as tr};
@@ -40,10 +41,7 @@ pub(crate) const MEMBERS_GOLD: Color32 = Color32::from_rgb(0xff, 0xd6, 0x0a);
 
 /// The height of one line of body text.
 pub fn line(ui: &Ui) -> f32 {
-    ui.painter()
-        .layout_no_wrap("0".to_owned(), theme::regular(14.0), Color32::WHITE)
-        .size()
-        .y
+    ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(14.0)))
 }
 
 /// Makes keyboard focus visible on custom controls.
@@ -180,16 +178,36 @@ pub fn spinner(ui: &mut Ui, size: f32) {
 pub fn loading(ui: &mut Ui, palette: &Palette, what: &'static str, locale: Locale) {
     ui.horizontal(|ui| {
         spinner(ui, 16.0);
+        let what_tr = tr(locale, what);
         ui.label(
             egui::RichText::new(trf(
                 locale,
                 "Loading {what}…",
-                &[("what", tr(locale, what).into_owned())],
+                &[("what", what_tr.as_ref())],
             ))
             .font(theme::regular(13.0))
             .color(palette.secondary),
         );
     });
+}
+
+/// Require an explicit second choice for bulk clears. Closing the popup
+/// (including Escape and clicking elsewhere) leaves the collection intact.
+pub fn confirm_clear(response: Response, locale: Locale, description: &'static str) -> bool {
+    let mut confirmed = false;
+    egui::Popup::menu(&response)
+        .id(response.id.with(description))
+        .show(|ui| {
+            ui.label(tr(locale, description));
+            if ui.button(tr(locale, "Cancel")).clicked() {
+                ui.close();
+            }
+            if ui.button(tr(locale, "Clear")).clicked() {
+                confirmed = true;
+                ui.close();
+            }
+        });
+    confirmed
 }
 
 /// A part of a page: its heading (and a count in the secondary colour), then its
@@ -275,12 +293,21 @@ pub fn on_card(palette: &Palette) -> Palette {
 /// One selectable row in a list or menu: a rounded fill on hover, and
 /// `surface_active` when selected (the keyboard's cursor). `parts` are
 /// `(text, colour)` runs.
-pub fn row(
-    ui: &mut Ui,
-    palette: &Palette,
-    selected: bool,
-    parts: &[(String, Color32)],
-) -> Response {
+pub fn row(ui: &mut Ui, palette: &Palette, selected: bool, parts: &[(&str, Color32)]) -> Response {
+    let single_height = line(ui) + 12.0;
+    let top = ui.next_widget_position().y;
+    let clip = ui.clip_rect();
+    let avail = ui.available_width();
+    let single_line = !parts.iter().any(|(text, _)| text.contains('\n'));
+    let char_count: usize = parts.iter().map(|(text, _)| text.len()).sum();
+    if single_line
+        && (top > clip.bottom()
+            || (top + single_height < clip.top() && (char_count as f32) * 8.0 < avail - 20.0))
+    {
+        return ui
+            .allocate_exact_size(vec2(avail, single_height), Sense::click())
+            .1;
+    }
     let font = theme::regular(14.0);
     let mut job = LayoutJob::default();
     for (text, color) in parts {
@@ -288,8 +315,7 @@ pub fn row(
     }
     let galley = ui.painter().layout_job(job);
     let height = galley.rect.height().max(line(ui)) + 12.0;
-    let (rect, response) =
-        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(avail, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -381,7 +407,7 @@ pub fn video_count_label(count: u64, locale: Locale) -> String {
         "{count} videos",
         count.min(u32::MAX as u64) as u32,
     );
-    youtfast_i18n::interpolate(&label, &[("count", util::thousands(count))])
+    youtfast_i18n::interpolate(&label, &[("count", &util::thousands(count))])
 }
 
 /// Compact count label using catalog plural rules (`1.2M`, `340`, `2`, …).
@@ -393,7 +419,7 @@ pub fn compact_count_label(
 ) -> String {
     let phrase =
         youtfast_i18n::ngettext(locale, singular, plural, count.min(u32::MAX as u64) as u32);
-    youtfast_i18n::interpolate(&phrase, &[("count", util::compact(count))])
+    youtfast_i18n::interpolate(&phrase, &[("count", &util::compact(count))])
 }
 
 /// How many cards of at least `min` wide fit a row `available` wide, with

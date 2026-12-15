@@ -1,6 +1,8 @@
 //! Video surface painting, loading spinner, gradient shade, and context menu.
 
-use egui::{Color32, CornerRadius, Mesh, Rect, Shape, Ui, pos2, vec2};
+use std::time::Duration;
+
+use egui::{Color32, CornerRadius, Mesh, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use youtfast_i18n::{Locale, gettext as tr};
 
 use youtfast_app::player::PictureStatus;
@@ -8,6 +10,9 @@ use youtfast_app::{Action, State};
 use youtfast_appearance::theme;
 use youtfast_core::util;
 use youtfast_mpv::{Status, VideoSurface};
+
+/// Repaint cadence for the buffering spinner (~30 fps instead of monitor rate).
+const SPINNER_FRAME: Duration = Duration::from_millis(33);
 
 /// The gradient behind them, taller than the strip.
 const SHADE: f32 = 140.0;
@@ -176,7 +181,7 @@ pub(super) fn picture_content(
                 );
             }
         }
-    } else {
+    } else if content.player_error.is_none() {
         if let Some(surface) = surface {
             surface.paint(ui, rect);
         }
@@ -209,12 +214,36 @@ pub(super) fn picture_content(
         )
     }) {
         let size = (rect.height() / 6.0).clamp(20.0, 40.0);
-        egui::Spinner::new()
-            .size(size)
-            .color(Color32::WHITE)
-            .paint_at(ui, Rect::from_center_size(rect.center(), vec2(size, size)));
-        ui.ctx().request_repaint();
+        paint_buffering_spinner(
+            ui,
+            Rect::from_center_size(rect.center(), vec2(size, size)),
+            Color32::WHITE,
+        );
     }
+}
+
+/// Draws the buffering spinner at ~30 fps while visible and skips repaints when
+/// scrolled out of view (`egui::Spinner` calls `request_repaint()` every frame).
+fn paint_buffering_spinner(ui: &Ui, rect: Rect, color: Color32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    ui.ctx().request_repaint_after(SPINNER_FRAME);
+    let radius = (rect.height().min(rect.width()) / 2.0) - 2.0;
+    let n_points = (radius.round() as u32).clamp(8, 128);
+    let time = ui.input(|i| i.time);
+    let start_angle = time * std::f64::consts::TAU;
+    let end_angle = start_angle + 240_f64.to_radians() * time.sin();
+    let points: Vec<Pos2> = (0..n_points)
+        .map(|i| {
+            let t = i as f64 / n_points as f64;
+            let angle = start_angle + (end_angle - start_angle) * t;
+            let (sin, cos) = angle.sin_cos();
+            rect.center() + radius * vec2(cos as f32, sin as f32)
+        })
+        .collect();
+    ui.painter()
+        .add(Shape::line(points, Stroke::new(3.0, color)));
 }
 
 /// Draws a thin playback progress bar along the bottom edge of `rect`.
@@ -226,12 +255,33 @@ pub(super) fn progress_strip(
     duration: f64,
     watching_live: bool,
     accent: Color32,
-) {
-    if duration <= 0.0 || watching_live {
-        return;
+) -> Option<Action> {
+    if duration <= 0.0 || !duration.is_finite() || watching_live {
+        return None;
     }
-    let fraction = (position / duration).clamp(0.0, 1.0) as f32;
-    let track = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 3.0), rect.max);
+    let hit = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 18.0), rect.max);
+    let response = ui
+        .interact(
+            hit,
+            ui.scope_id().with("compact-seek"),
+            egui::Sense::CLICK | egui::Sense::DRAG,
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let target = response
+        .interact_pointer_pos()
+        .filter(|_| {
+            response.clicked()
+                || response.dragged_by(egui::PointerButton::Primary)
+                || response.drag_stopped_by(egui::PointerButton::Primary)
+        })
+        .map(|p| egui::remap_clamp(p.x, rect.x_range(), 0.0..=1.0));
+    let fraction = target.unwrap_or((position / duration).clamp(0.0, 1.0) as f32);
+    let thickness = if response.hovered() || response.dragged() {
+        8.0
+    } else {
+        3.0
+    };
+    let track = Rect::from_min_max(pos2(rect.left(), rect.bottom() - thickness), rect.max);
     let track_radius = CornerRadius {
         nw: 0,
         ne: 0,
@@ -241,7 +291,7 @@ pub(super) fn progress_strip(
     ui.painter()
         .rect_filled(track, track_radius, Color32::from_white_alpha(45));
     let line = Rect::from_min_max(
-        pos2(rect.left(), rect.bottom() - 3.0),
+        pos2(rect.left(), rect.bottom() - thickness),
         pos2(rect.left() + rect.width() * fraction, rect.bottom()),
     );
     ui.painter().rect_filled(
@@ -254,6 +304,7 @@ pub(super) fn progress_strip(
         },
         accent,
     );
+    target.map(|fraction| Action::SeekFraction(f64::from(fraction)))
 }
 
 /// White text and icons, and hovers that read over any picture, whatever
@@ -346,5 +397,60 @@ mod tests {
             !opening(&without_picture, NO_FRAME_YET, VIDEO),
             "a file with no video track must not spin forever"
         );
+    }
+
+    #[test]
+    fn buffering_spinner_throttles_repaints_when_visible_and_stops_offscreen() {
+        let buffering = PictureStatus {
+            buffering: true,
+            ..Default::default()
+        };
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(640.0, 360.0));
+        let content = || PictureContent {
+            locale: Locale::default(),
+            audio_only: false,
+            thumbnail: None,
+            player_error: None,
+            retry_hint: None,
+            demo_synthetic_images: false,
+        };
+        let run_steady = |rect: Rect| {
+            let ctx = egui::Context::default();
+            let mut delay = Duration::ZERO;
+            for pass in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        time: Some(pass as f64 * 0.1),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        picture_content(
+                            ui,
+                            rect,
+                            CornerRadius::ZERO,
+                            content(),
+                            Some(&buffering),
+                            None,
+                        );
+                    },
+                );
+                output.textures_delta.clear();
+                delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            }
+            delay
+        };
+
+        // Visible buffering player schedules a delayed repaint (~30 fps) rather
+        // than an immediate (0ns) repaint at the monitor's max refresh rate.
+        let visible_delay = run_steady(screen);
+        assert!(
+            visible_delay > Duration::ZERO && visible_delay <= SPINNER_FRAME,
+            "expected throttled repaint delay, got {visible_delay:?}"
+        );
+
+        // Completely clipped/off-screen buffering player requests no repaint at all.
+        let offscreen = Rect::from_min_size(pos2(0.0, -400.0), vec2(640.0, 360.0));
+        assert_eq!(run_steady(offscreen), Duration::MAX);
     }
 }

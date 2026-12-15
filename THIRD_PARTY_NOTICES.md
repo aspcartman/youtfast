@@ -29,15 +29,18 @@ Dependency sources keep their own copyright and licenses.
   that license. Attribution and the original license accompany the binary
   in `assets/fonts/OpenMoji-LICENSE.txt`.
 
-The Flatpak builds its additional native components from checksum- or
-commit-pinned sources. The `flatpak-sources.flatpak` asset exports the builder's
-corresponding native sources and manifest. The separate source-with-dependencies
-archive supplies the Rust application and all locked Rust dependency sources.
-The native components include LuaJIT (MIT), libass (ISC), libplacebo (LGPL),
-mpv (GPL/LGPL), yt-dlp and its EJS helper (their upstream terms), and Deno (MIT
-with upstream third-party notices). License files installed by those modules
-are preserved in the Flatpak. Freedesktop runtime components remain separately
-managed by Flatpak and their own source distribution.
+The `flatpak-sources.flatpak` asset exports the Flatpak manifest and its pinned
+build inputs. LuaJIT (MIT), libass (ISC), libplacebo (LGPL), mpv (GPL/LGPL), and
+yt-dlp are built from those sources. Deno and yt-dlp-ejs use the upstream binary
+ZIP and wheel; the export also includes their matching upstream source archives.
+The Deno archive is the upstream source snapshot, not a vendored copy of its
+entire dependency tree. The Flatpak installs Deno's MIT license and upstream
+notices for rusty_v8, V8, ICU, Node.js types, Undici and the WebGPU bindings.
+EJS carries its notices in the installed wheel. Freedesktop runtime components
+have their own source distribution.
+
+The separate `source-with-dependencies.tar.gz` supplies the YouTFast application
+and all of its locked Rust dependency sources.
 
 Recipients can obtain corresponding source alongside the binaries in the same
 GitHub release, without relying only on Cargo registries or moving branches.

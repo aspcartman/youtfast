@@ -69,7 +69,7 @@ pub(super) fn sidebar(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                                     (Icon::ChevronDown, false, "Move {name} down", index < last),
                                     (Icon::ChevronUp, true, "Move {name} up", index > 0),
                                 ] {
-                                    let hint = trf(locale, key, &[("name", name.clone())]);
+                                    let hint = trf(locale, key, &[("name", &name)]);
                                     let moved = ui
                                         .add_enabled_ui(enabled, |ui| {
                                             widgets::icon_button(ui, icon, 18.0, &hint)
@@ -118,6 +118,7 @@ fn sidebar_button_name(locale: Locale, button: SidebarButton) -> String {
         SidebarButton::Subscriptions => tr(locale, "Subscriptions"),
         SidebarButton::History => tr(locale, "History"),
         SidebarButton::WatchLater => tr(locale, "Watch later"),
+        SidebarButton::Downloads => tr(locale, "Downloads"),
         SidebarButton::Liked => tr(locale, "Liked videos"),
         SidebarButton::Playlists => tr(locale, "Playlists"),
         SidebarButton::Notifications => tr(locale, "Notifications"),
@@ -174,6 +175,7 @@ mod tests {
             "Subscriptions",
             "History",
             "Watch later",
+            "Downloads",
             "Liked videos",
             "Playlists",
             "Notifications",

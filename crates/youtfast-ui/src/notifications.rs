@@ -189,6 +189,9 @@ pub fn show(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             {
                 actions.push(Action::MarkAlertsSeen);
             }
+            if !state.alerts_visit.is_empty() {
+                results::select_toggle(ui, state, actions);
+            }
         });
 
         ui.add_space(4.0);
@@ -210,6 +213,7 @@ pub fn show(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             empty_state_card(ui, state, actions);
             return;
         }
+        results::selection_bar(ui, state, actions);
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| rows(ui, state, actions, true));
@@ -336,7 +340,7 @@ fn checked_line(state: &State) -> String {
             trf(
                 locale,
                 "Checked at {time}",
-                &[("time", clock.get(..5).unwrap_or(&clock).to_owned())],
+                &[("time", clock.get(..5).unwrap_or(&clock))],
             )
         }
         None => tr(locale, "Not checked yet").into_owned(),
@@ -350,7 +354,7 @@ fn checked_line(state: &State) -> String {
     line.push_str(&trf(
         locale,
         ", next check in {minutes} min",
-        &[("minutes", next.max(1).to_string())],
+        &[("minutes", &next.max(1).to_string())],
     ));
     line
 }
@@ -373,7 +377,12 @@ fn rows(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, page: bool) {
             .position(|bucket| *bucket != day)
             .map_or(videos.len(), |offset| start + offset);
         let mut render_items = |ui: &mut Ui| {
-            for (index, video) in videos.iter().enumerate().take(end).skip(start) {
+            let count = end - start;
+            let selected = (page && state.cursor_moved && (start..end).contains(&state.cursor))
+                .then(|| state.cursor - start);
+            results::virtual_rows(ui, 106.0, count, selected, |ui, offset| {
+                let index = start + offset;
+                let video = &videos[index];
                 let selected = page && state.is_cursor(index);
                 let watched = widgets::watched(&state.library, video);
                 let response =
@@ -381,18 +390,43 @@ fn rows(ui: &mut Ui, state: &State, actions: &mut Vec<Action>, page: bool) {
                 if selected && state.cursor_moved {
                     response.clone().scroll_to_me(None);
                 }
-                if response.clicked() {
-                    actions.push(if ui.input(|i| i.modifiers.command) {
-                        Action::OpenVideoTab(video.clone())
-                    } else {
-                        Action::Open(video.clone())
+                if page && state.is_selecting() {
+                    let checked = state.selection.contains(&video.id);
+                    response.widget_info(|| {
+                        let label = widgets::video_accessible_label(state, video, locale);
+                        egui::WidgetInfo::selected(
+                            egui::Role::CheckBox,
+                            ui.is_enabled(),
+                            checked,
+                            label,
+                        )
                     });
-                    if !page {
-                        ui.close();
+                    widgets::paint_selection_overlay(ui, &response, state, video);
+                    if response.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
+                    if response.clicked() {
+                        let range = ui.input(|i| i.modifiers.shift);
+                        actions.push(Action::SelectVideo {
+                            id: video.id.clone(),
+                            index,
+                            range,
+                        });
+                    }
+                } else {
+                    if response.clicked() {
+                        actions.push(if ui.input(|i| i.modifiers.command) {
+                            Action::OpenVideoTab(video.clone())
+                        } else {
+                            Action::Open(video.clone())
+                        });
+                        if !page {
+                            ui.close();
+                        }
+                    }
+                    results::video_menu(&response, state, video, actions);
                 }
-                results::video_menu(&response, state, video, actions);
-            }
+            });
         };
 
         if page {

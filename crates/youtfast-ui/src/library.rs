@@ -12,6 +12,8 @@ pub use collections::{liked, page, playlists, watch_later};
 pub use history::history;
 pub use home::home;
 #[cfg(test)]
+pub(crate) use home::open_recommendation_panel;
+#[cfg(test)]
 pub(super) use subscriptions::channel_rows;
 pub(super) use subscriptions::channel_rows_content;
 pub use subscriptions::subscriptions;
@@ -139,6 +141,9 @@ pub(super) fn library_video_toolbar(
     {
         actions.push(Action::Open((*first).clone()));
     }
+    if !visible.is_empty() {
+        results::select_toggle(ui, state, actions);
+    }
     let total_secs: f64 = visible.iter().filter_map(|v| v.duration).sum();
     let count_text = if !current_query.trim().is_empty() {
         Some(widgets::compact_count_label(
@@ -200,6 +205,7 @@ pub(super) fn video_card_grid(
         .show(ui, |ui| {
             let gap = 16.0;
             let (columns, width) = widgets::grid_columns(ui.available_width(), CARD_WIDTH, gap, 5);
+            results::grid(ui, state, columns, Vec::new());
             results::virtual_rows(
                 ui,
                 widgets::video_card_height(ui, width) + gap,
@@ -220,7 +226,14 @@ pub(super) fn video_card_grid(
                             if selected && state.cursor_moved {
                                 response.clone().scroll_to_me(None);
                             }
-                            widgets::video_interactions(ui, &response, state, video, actions);
+                            widgets::video_interactions_at(
+                                ui,
+                                &response,
+                                state,
+                                video,
+                                Some(index),
+                                actions,
+                            );
                         }
                     });
                     ui.add_space(gap);
@@ -338,13 +351,15 @@ mod tests {
             youtfast_appearance::theme::install_fonts(&ctx);
             let mut state = State::default();
             if kind == 0 {
-                state.library.subscriptions = (0..20_000)
-                    .map(|index| Channel {
-                        id: format!("UC{index:022}"),
-                        name: format!("Channel {index}"),
-                        avatar: Some(format!("https://i.ytimg.com/synthetic-avatar-{index}")),
-                    })
-                    .collect();
+                state.library.set_subscriptions(
+                    (0..20_000)
+                        .map(|index| Channel {
+                            id: format!("UC{index:022}"),
+                            name: format!("Channel {index}"),
+                            avatar: Some(format!("https://i.ytimg.com/synthetic-avatar-{index}")),
+                        })
+                        .collect(),
+                );
             } else if kind == 1 {
                 state.playlists = Listing::Ready(
                     (0..1000)
@@ -380,7 +395,7 @@ mod tests {
                             0 => channel_rows(
                                 ui,
                                 &state,
-                                &state.library.subscriptions,
+                                state.library.subscriptions(),
                                 true,
                                 &mut actions,
                             ),

@@ -3,21 +3,45 @@
 //! carry.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use youtfast_core::download::DownloadTools;
 use youtfast_core::model::{
     Channel, ChannelAbout, ChannelHeader, ChannelMeta, HistoryRow, PageItems, PlaylistSummary,
     Rating, SaveTarget, Video,
 };
+use youtfast_storage::downloads::Downloads;
 use youtfast_storage::library::{Account, Import, Library};
 use youtfast_storage::settings::Settings;
 use youtfast_youtube::innertube;
 
+mod download;
+
+pub use download::{DownloadControl, DownloadEvent, DownloadJob};
+
 /// A file the user is choosing in the native dialog. Made on the interface
 /// thread (macOS requires it there) and awaited on the runtime.
 pub type Picked = Pin<Box<dyn Future<Output = Option<rfd::FileHandle>> + Send>>;
+
+/// The view owns the sender; dropping it removes obsolete work from the
+/// semaphore queues. A transfer already in progress can still populate disk.
+#[derive(Clone, Debug)]
+pub struct ThumbnailInterest(tokio::sync::watch::Sender<()>);
+pub type ThumbnailRequest = (String, bool, tokio::sync::watch::Receiver<()>);
+
+impl ThumbnailInterest {
+    pub fn pair() -> (Self, tokio::sync::watch::Receiver<()>) {
+        let (tx, rx) = tokio::sync::watch::channel(());
+        (Self(tx), rx)
+    }
+
+    pub fn cancel(self) {
+        self.0.send_replace(());
+    }
+}
 
 /// A single, revocable opt-in generation. Re-enabling creates a fresh token.
 #[derive(Clone, Debug)]
@@ -84,6 +108,30 @@ pub enum Slot {
     ForYou,
 }
 
+/// How local recommendation candidate lookups interact with the cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecommendationCacheMode {
+    /// Reuse fresh cached pages without network; serve stale cached pages as
+    /// an immediate preview while fetching fresh replacements.
+    #[default]
+    PreferCache,
+    /// Local ranking edits: use fresh cached candidates only, never fetch.
+    CacheOnly,
+    /// Explicit user refresh: bypass fresh cache entries to fetch new pages.
+    Refresh,
+}
+
+/// Payload for [`Request::ForYou`], boxed to keep [`Request`] and [`Command`] compact.
+pub struct ForYouRequest {
+    pub account: bool,
+    /// Controls how local candidate lookups read and refresh the cache.
+    pub cache_mode: RecommendationCacheMode,
+    pub seeds: Vec<youtfast_logic::recommend::Seed>,
+    pub taste: youtfast_logic::recommend::Taste,
+    pub preferences: youtfast_storage::settings::Recommendations,
+    pub topic_search_consent: TopicSearchConsent,
+}
+
 pub enum Request {
     Search {
         query: String,
@@ -142,17 +190,9 @@ pub enum Request {
     Shorts {
         channels: Vec<String>,
     },
-    /// Home's For you: the account's recommendations when `account` and
+    /// Home's For you: the account's when `account` and
     /// it has some, else the seeds' related videos ranked by the taste.
-    ForYou {
-        account: bool,
-        /// Local ranking edits must not fetch any missing candidate pages.
-        cache_only: bool,
-        seeds: Vec<youtfast_logic::recommend::Seed>,
-        taste: youtfast_logic::recommend::Taste,
-        preferences: youtfast_storage::settings::Recommendations,
-        topic_search_consent: TopicSearchConsent,
-    },
+    ForYou(Box<ForYouRequest>),
 }
 
 pub enum Payload {
@@ -162,7 +202,7 @@ pub enum Payload {
         more: Option<innertube::More>,
     },
     PlaylistPage {
-        details: innertube::PlaylistDetails,
+        details: Box<innertube::PlaylistDetails>,
         items: Vec<Video>,
         more: Option<innertube::More>,
     },
@@ -196,20 +236,23 @@ pub enum Payload {
     },
     /// A channel tab's first page: the header plus videos or playlists.
     ChannelPage {
-        header: ChannelHeader,
+        header: Box<ChannelHeader>,
         items: PageItems,
         more: Option<youtfast_youtube::innertube::More>,
     },
     /// A channel's About tab.
     About {
         header: Option<Box<ChannelHeader>>,
-        about: ChannelAbout,
+        about: Box<ChannelAbout>,
     },
     /// Home's For you, and whether it is the account's own.
     ForYou {
         videos: Vec<Video>,
         more: Option<youtfast_youtube::innertube::More>,
         from_account: bool,
+        /// `true` for an early batch emitted while remaining local candidates
+        /// are still being fetched.
+        partial: bool,
     },
     /// A continued page of a paged list.
     More {
@@ -287,7 +330,7 @@ pub enum Command {
     },
     MergeImport {
         library: Box<Library>,
-        import: Import,
+        import: Box<Import>,
         revision: u64,
     },
     /// The account's rating of a video.
@@ -322,13 +365,16 @@ pub enum Command {
     /// Forget an account: its keyring entry is deleted too.
     RemoveAccount(u32),
     SaveLibrary(Box<Library>),
+    /// Refresh the backend's in-memory Library snapshot for device sync
+    /// without marking the Library dirty for disk persistence.
+    SyncLibrarySnapshot(Box<Library>),
     SaveSettings(Box<Settings>),
     /// Thumbnail URLs the interface is drawing from the network, for the
     /// disk cache to keep next time.
-    CacheThumbnails(Vec<(String, bool)>),
+    CacheThumbnails(Vec<ThumbnailRequest>),
     /// Community thumbnail requests, never written to disk.
     DeArrowThumbnails {
-        urls: Vec<String>,
+        urls: Vec<ThumbnailRequest>,
         consent: DeArrowConsent,
     },
     /// What YouTube suggests for the search being typed.
@@ -340,6 +386,8 @@ pub enum Command {
         video_id: String,
         consent: DeArrowConsent,
     },
+    /// Scan installed browsers and their profile lists off the interface thread.
+    LoadBrowserProfiles,
     /// Check GitHub Releases for a newer version of YouTFast.
     CheckForUpdates {
         manual: bool,
@@ -348,7 +396,7 @@ pub enum Command {
     SetUpdateSchedule(bool),
     /// Download, verify SHA-256 and install `release`.
     InstallUpdate {
-        release: youtfast_desktop::updater::ReleaseInfo,
+        release: Box<youtfast_desktop::updater::ReleaseInfo>,
         auto: bool,
     },
     /// Show a desktop notification about a new or automatically installed version.
@@ -368,6 +416,26 @@ pub enum Command {
         generation: u64,
         manual: bool,
     },
+    /// Queue one video for signed-out local downloading.
+    Download(Box<DownloadJob>),
+    /// Pause, cancel, retry, or reconfigure the download queue.
+    DownloadControl(DownloadControl),
+    /// Check whether `yt-dlp` and `ffmpeg` are available on `PATH`.
+    CheckDownloadTools,
+    /// Persist the latest downloads snapshot through its `SaveGate`.
+    SaveDownloads(Box<Downloads>),
+    /// Stop any running job, then delete the files owned by this download.
+    DeleteDownload {
+        id: String,
+        files: Vec<PathBuf>,
+        partial: bool,
+    },
+    /// The app has received the outcome and now tracks its files.
+    AcknowledgeDownloadOutcome(String),
+    /// Reveal a downloaded file or open the download folder in the file manager.
+    ShowInFolder(PathBuf),
+    /// Await a native folder picker opened on the UI thread.
+    PickDownloadFolder(Picked),
 }
 
 /// How a new account proves itself.
@@ -407,7 +475,7 @@ pub enum Event {
         result: Result<(Vec<youtfast_core::model::CommentRow>, Option<String>), String>,
     },
     Imported {
-        result: Result<Import, String>,
+        result: Box<Result<Import, String>>,
         revision: u64,
     },
     ImportMerged {
@@ -456,6 +524,10 @@ pub enum Event {
     },
     /// A new account's session was checked and stored; the app keeps it.
     AccountAdded(Account),
+    /// The local keyring confirmed deletion of this account's session.
+    AccountRemoved(u32),
+    /// The local keyring did not confirm deletion. The account can be retried.
+    AccountRemovalFailed(u32, String),
     SignInFailed(String),
     /// The kept session no longer works, and could not be renewed.
     SessionExpired(String),
@@ -469,6 +541,7 @@ pub enum Event {
     Notice(String),
     /// The alerts timer fired; the app sends the check request.
     CheckAlerts,
+    ThumbnailCancelled(String),
     Thumbnail {
         url: String,
         result: Result<Arc<[u8]>, youtfast_youtube::thumbs::Failure>,
@@ -491,14 +564,19 @@ pub enum Event {
         consent: DeArrowConsent,
         branding: Option<youtfast_youtube::dearrow::Branding>,
     },
+    /// Detected local browsers and profiles for browser sign-in.
+    BrowserProfiles {
+        browsers: Vec<&'static str>,
+        profiles: Vec<youtfast_storage::account::BrowserProfile>,
+    },
     /// The update timer fired; the app triggers a background check if idle.
     CheckUpdates,
     UpdateChecked {
-        result: Result<Option<youtfast_desktop::updater::ReleaseInfo>, String>,
+        result: Result<Option<Box<youtfast_desktop::updater::ReleaseInfo>>, String>,
         manual: bool,
     },
     UpdateInstalled {
-        release: youtfast_desktop::updater::ReleaseInfo,
+        release: Box<youtfast_desktop::updater::ReleaseInfo>,
         auto: bool,
         result: Result<youtfast_desktop::updater::InstallOutcome, String>,
     },
@@ -524,6 +602,12 @@ pub enum Event {
         generation: u64,
         addresses: Vec<youtfast_storage::sync::LocalSyncAddress>,
     },
+    /// Progress or state transition for a device-local download.
+    Download(DownloadEvent),
+    /// Availability of `yt-dlp` and `ffmpeg` for downloads.
+    DownloadTools(DownloadTools),
+    /// A download destination folder chosen by the user.
+    DownloadFolderPicked(PathBuf),
 }
 
 impl Command {
@@ -548,7 +632,17 @@ impl Command {
                 Self::RemoveAccount(_)
                     | Self::Load { .. }
                     | Self::SaveLibrary(_)
+                    | Self::SyncLibrarySnapshot(_)
                     | Self::SaveSettings(_)
+                    | Self::SaveDownloads(_)
+                    // The download manager applies these in arrival order:
+                    // a batch keeps its order, settings precede the first
+                    // job, and a cancel precedes a re-download.
+                    | Self::Download(_)
+                    | Self::DownloadControl(_)
+                    | Self::DeleteDownload { .. }
+                    | Self::AcknowledgeDownloadOutcome(_)
+                    | Self::CheckDownloadTools
                     | Self::SetAlertsEvery(_)
                     | Self::SetUpdateSchedule(_)
                     | Self::ConfigureDeviceSync { .. }
@@ -609,19 +703,26 @@ impl Event {
                     | Self::Imported { .. }
                     | Self::ImportMerged { .. }
                     | Self::Notice(_)
+                    | Self::AccountRemoved(_)
+                    | Self::AccountRemovalFailed(..)
                     | Self::CheckAlerts
                     | Self::CheckUpdates
                     | Self::Thumbnail { .. }
+                    | Self::ThumbnailCancelled(_)
                     | Self::DeArrowThumbnail { .. }
                     | Self::Suggestions { .. }
                     | Self::Segments { .. }
                     | Self::DeArrow { .. }
                     | Self::UpdateChecked { .. }
                     | Self::UpdateInstalled { .. }
+                    | Self::BrowserProfiles { .. }
                     | Self::CheckDeviceSync { .. }
                     | Self::DeviceSyncIncoming { .. }
                     | Self::DeviceSyncCompleted { .. }
                     | Self::DeviceSyncAddresses { .. }
+                    | Self::Download(_)
+                    | Self::DownloadTools(_)
+                    | Self::DownloadFolderPicked(_)
             )
     }
 }

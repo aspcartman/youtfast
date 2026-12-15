@@ -70,7 +70,7 @@ impl Location {
         self.view == View::Watch && self.watching.as_ref().is_some_and(|v| v.id == id)
     }
 
-    fn restore(self, s: &mut State) -> Option<Video> {
+    pub(super) fn restore(self, s: &mut State) -> Option<Video> {
         fn settled<T>(v: Listing<T>) -> Listing<T> {
             if matches!(v, Listing::Loading) {
                 Listing::Idle
@@ -108,6 +108,7 @@ impl Location {
         s.cursor = self.cursor;
         s.cursor_active = self.cursor_active;
         s.cursor_moved = false;
+        s.selection.clear();
         let watching = self.watching.filter(|_| self.view == View::Watch);
         if watching.is_some() {
             s.up_next = self.up_next;
@@ -131,6 +132,7 @@ impl State {
     pub(super) fn reset_watch_fetches(&mut self) {
         self.extras = Fetch::Idle;
         self.details = Fetch::Loading;
+        self.offline_details = false;
         self.comments = Fetch::Idle;
         self.comments_next = None;
         self.comments_more = Fetch::Idle;
@@ -541,15 +543,14 @@ mod tests {
             id: "UCsecond".into(),
             ..Channel::default()
         }));
-        s.library.history.clear();
+        s.library.clear_history();
         s.library
-            .watch_later
-            .push(Video::from_id("ccccccccccc".into()));
+            .push_watch_later(Video::from_id("ccccccccccc".into()));
         page.restore(&mut s);
         assert_eq!(s.navigation_key(), id);
         assert_eq!(s.cursor, 4);
         assert!(s.cursor_active);
-        assert_eq!(s.library.watch_later.len(), 1);
+        assert_eq!(s.library.watch_later().len(), 1);
     }
     #[test]
     fn chapters_go_forward_and_restart_a_chapter_before_going_back() {
