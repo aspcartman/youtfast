@@ -8,6 +8,35 @@ are the distribution record.
 
 ## [Unreleased]
 
+### Changed
+
+- **New video tabs open at the top** of the sidebar's Tabs section instead of at its end, so the latest one is the first row.
+- **Sidebar selection strip glides**: moving to another page slides the red strip from the old row to the new one with an ease-out, instead of fading out in one place and in at the other.
+- **Sidebar selection strip** sits against the window's left edge, outside the current row's highlight, instead of inside it.
+- **Sidebar has no side margin**: its scrollbar sits at the sidebar's edge instead of inside it, and the rows inset their own highlight.
+- **Video tab close button** appears only while the pointer is on the tab, so titles use the whole row otherwise.
+- **History is a grid of cards** like Home and Subscriptions, still grouped under day headings; each card keeps when it was watched and where it was left, and the remove button appears over a card's corner while the pointer is on it.
+- **Video tabs show their thumbnails**: each tab in the sidebar starts with its video's thumbnail (the DeArrow one when enabled) instead of a play icon, on the rail as well as open.
+- **Sidebar folds smoothly**: the rail and the open sidebar are now the same rows; folding shrinks each label and section heading away while the icons and avatars grow a little and stay in place, instead of swapping one layout for another halfway. Video tabs keep their rows on the rail too, and New tab is a row at the end of the Tabs section.
+- **Resizable sidebar**: drag the open sidebar's right edge to make it wider or narrower (180 to 480 points); the width is remembered, and the collapsed rail unfolds to it on hover.
+- **Drag to reorder video tabs**: drag a tab in the sidebar's Tabs section to another place; a line marks where it will land, and the new order is remembered with the tabs.
+- **Sidebar scrollbar** floats over the rows instead of reserving a gutter, giving tab titles and channel names that width back.
+- **Collapsed sidebar unfolds on hover**: resting the pointer on the icon rail for 50 ms slides the full sidebar out over the page, without moving the page or a playing video; it folds back when the pointer leaves.
+- **Video tabs are remembered**: the tabs open when YouTFast quits come back on the next launch as background tabs; none plays until chosen, and it resumes where history left it. They stay on this device: device sync and backups leave them out.
+- **Theater mode** keeps the sidebar, and with it the video tabs, on screen.
+- **Smooth scrolling while a video plays**: mpv no longer holds the interface thread until each video frame's display time (about 13 ms per frame at 60 fps), and on macOS the copy of each frame for Metal is fenced instead of waited for with `glFinish`; drawing the video now costs the interface under 1 ms per frame at p90.
+- **macOS**: the app adds Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` to its own `PATH` at startup, so yt-dlp is found when launched from the Dock or Finder even when Launch Services ignores `Info.plist`'s `LSEnvironment`.
+- **Video tabs** moved from the strip above the page into a Tabs section of the sidebar, between the views and the subscribed channels; the whole sidebar now scrolls as one list instead of only its channels.
+
+### Fixed
+
+- **macOS colours on wide-gamut displays**: the window was left untagged, so macOS showed its sRGB colours unconverted on Display P3 screens and video looked oversaturated and orange next to a browser; wgpu-hal 30.0.2 tags it as sRGB.
+- **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
+- **Paste and copy in text fields**: the window's clipboard support was not built in, so Cmd/Ctrl+V pasted nothing into the search field.
+- **macOS**: launching no longer shows a "Where is use_default?" application picker; YouTFast names itself as the notifying application before its first notification.
+
+## [0.14.0] - 2026-12-17
+
 ### Added
 
 - Press F1 for shortcuts covering search, grid navigation, video tabs and playback.
@@ -29,36 +58,19 @@ are the distribution record.
   Interface icons are rasterized at build time and the command line no longer
   needs an argument-parsing library, which removes `ureq`, `clap` and the
   runtime SVG renderer from release builds.
-- **New video tabs open at the top** of the sidebar's Tabs section instead of at its end, so the latest one is the first row.
-- **Sidebar selection strip glides**: moving to another page slides the red strip from the old row to the new one with an ease-out, instead of fading out in one place and in at the other.
-- **Sidebar selection strip** sits against the window's left edge, outside the current row's highlight, instead of inside it.
-- **Sidebar has no side margin**: its scrollbar sits at the sidebar's edge instead of inside it, and the rows inset their own highlight.
-- **Video tab close button** appears only while the pointer is on the tab, so titles use the whole row otherwise.
-- **History is a grid of cards** like Home and Subscriptions, still grouped under day headings; each card keeps when it was watched and where it was left, and the remove button appears over a card's corner while the pointer is on it.
-- **Video tabs show their thumbnails**: each tab in the sidebar starts with its video's thumbnail (the DeArrow one when enabled) instead of a play icon, on the rail as well as open.
-- **Sidebar folds smoothly**: the rail and the open sidebar are now the same rows; folding shrinks each label and section heading away while the icons and avatars grow a little and stay in place, instead of swapping one layout for another halfway. Video tabs keep their rows on the rail too, and New tab is a row at the end of the Tabs section.
-- **Resizable sidebar**: drag the open sidebar's right edge to make it wider or narrower (180 to 480 points); the width is remembered, and the collapsed rail unfolds to it on hover.
-- **Drag to reorder video tabs**: drag a tab in the sidebar's Tabs section to another place; a line marks where it will land, and the new order is remembered with the tabs.
-- **Sidebar scrollbar** floats over the rows instead of reserving a gutter, giving tab titles and channel names that width back.
-- **Collapsed sidebar unfolds on hover**: resting the pointer on the icon rail for 50 ms slides the full sidebar out over the page, without moving the page or a playing video; it folds back when the pointer leaves.
-- **Video tabs are remembered**: the tabs open when YouTFast quits come back on the next launch as background tabs; none plays until chosen, and it resumes where history left it. They stay on this device: device sync and backups leave them out.
-- **Theater mode** keeps the sidebar, and with it the video tabs, on screen.
-- **Smooth scrolling while a video plays**: mpv no longer holds the interface thread until each video frame's display time (about 13 ms per frame at 60 fps), and on macOS the copy of each frame for Metal is fenced instead of waited for with `glFinish`; drawing the video now costs the interface under 1 ms per frame at p90.
-- **macOS**: the app adds Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` to its own `PATH` at startup, so yt-dlp is found when launched from the Dock or Finder even when Launch Services ignores `Info.plist`'s `LSEnvironment`.
-- **Video tabs** moved from the strip above the page into a Tabs section of the sidebar, between the views and the subscribed channels; the whole sidebar now scrolls as one list instead of only its channels.
 - Escape goes back while browsing with the mini player. Shift+Esc closes it.
 - Clearing device history, the queue, hidden videos or saved channel speeds asks
   for confirmation. Video cards share actions across both menus.
 
 ### Fixed
 
-- **macOS colours on wide-gamut displays**: the window was left untagged, so macOS showed its sRGB colours unconverted on Display P3 screens and video looked oversaturated and orange next to a browser; wgpu-hal 30.0.2 tags it as sRGB.
-- **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
-- **Paste and copy in text fields**: the window's clipboard support was not built in, so Cmd/Ctrl+V pasted nothing into the search field.
-- **macOS**: launching no longer shows a "Where is use_default?" application picker; YouTFast names itself as the notifying application before its first notification.
 - History sync options, history search and video tab shortcuts no longer fall
   back to English in German, Spanish, French and Italian.
 - Long comment threads now keep a bounded number of row measurements in memory.
+- Back (Alt+←, Cmd+[ on macOS, the mouse's back button) from a video opened on
+  the watch page (a related video, the next or previous one, or autoplay) returns
+  to the previous video in the same tab instead of the page underneath. Esc and
+  the mini player still leave the watch page for the page it was opened from.
 
 ## [0.13.1] - 2026-12-09
 
@@ -657,7 +669,8 @@ macOS Apple Silicon. Interactive Windows/macOS qualification is still pending.
 These exclusions are scope decisions, not completed features promised for a
 specific next version. See [ROADMAP.md](ROADMAP.md) for follow-up gates.
 
-[Unreleased]: https://github.com/bcosta19/youtfast/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/bcosta19/youtfast/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/bcosta19/youtfast/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/bcosta19/youtfast/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/bcosta19/youtfast/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/bcosta19/youtfast/compare/v0.11.0...v0.12.0
