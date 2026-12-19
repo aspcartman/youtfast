@@ -4,7 +4,7 @@
 #   packaging/install-local.sh
 #
 # Bundles libmpv like a release candidate (packaging/bundle.py, which needs
-# Homebrew's mpv and dylibbundler), then re-signs the app with the self-signed
+# Homebrew's mpv and dylibbundler) but without its native source archive, then re-signs the app with the self-signed
 # code-signing identity in the login keychain ($CODESIGN_IDENTITY, by default
 # "Spotifast Local", shared with the sibling app), so every build keeps the
 # same identity and the Keychain keeps trusting it. Quits a running YouTFast
@@ -19,7 +19,7 @@ candidate="dist/youtfast-v$version-aarch64-apple-darwin"
 cargo build --release -p youtfast
 # bundle.py refuses to write over an earlier candidate.
 rm -rf "$candidate" "$candidate.zip"
-python3 packaging/bundle.py macos --binary target/release/youtfast >/dev/null
+python3 packaging/bundle.py macos --no-native-sources --binary target/release/youtfast >/dev/null
 app="$candidate/YouTFast.app"
 codesign --force --deep --sign "$identity" "$app"
 codesign --verify --deep --strict "$app"

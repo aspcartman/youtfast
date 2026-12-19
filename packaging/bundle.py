@@ -164,7 +164,7 @@ def verify_macos_mpv_source(binary, prefix, inspect, inspect_rpaths):
         raise ValueError("Linked libmpv must come from the validated Homebrew mpv keg")
 
 
-def macos(binary, dist):
+def macos(binary, dist, native_sources=True):
     current = check()
     if run("uname", "-m").strip() != "arm64":
         raise ValueError("The macOS candidate currently targets Apple Silicon only")
@@ -234,10 +234,13 @@ def macos(binary, dist):
         "Interactive QA and matching native sources remain publication gates.\n"
     )
     # Recover missing notices in both assets before signing the application.
-    sources = dist / "native-sources" / f"youtfast-v{current}-macos-native-sources"
-    sources.mkdir(parents=True, exist_ok=False)
-    identities = collect_macos(directory, sources)
-    archive_sources(sources, dist / f"{sources.name}.tar.gz", identities)
+    # A local install skips this: it is the release's source record, and it
+    # refuses a Homebrew whose formulas moved on since the kegs were built.
+    if native_sources:
+        sources = dist / "native-sources" / f"youtfast-v{current}-macos-native-sources"
+        sources.mkdir(parents=True, exist_ok=False)
+        identities = collect_macos(directory, sources)
+        archive_sources(sources, dist / f"{sources.name}.tar.gz", identities)
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app.parent)], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app.parent)], check=True)
     return directory
@@ -262,6 +265,8 @@ if __name__ == "__main__":
     parser.add_argument("platform", choices=["windows", "macos"])
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--prefix", type=Path)
+    parser.add_argument("--no-native-sources", action="store_true",
+                        help="macOS: skip the native source archive (local installs only)")
     args = parser.parse_args()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
@@ -270,5 +275,5 @@ if __name__ == "__main__":
             parser.error("Windows packaging requires --prefix for UCRT64")
         directory = windows(args.binary.resolve(), args.prefix.resolve(), dist)
     else:
-        directory = macos(args.binary.resolve(), dist)
+        directory = macos(args.binary.resolve(), dist, not args.no_native_sources)
     print(archive(directory))
