@@ -29,7 +29,7 @@ pub fn icon_button_lazy(ui: &mut Ui, icon: Icon, size: f32, hint: impl Fn() -> S
     let (rect, response) = ui.allocate_exact_size(vec2(edge, edge), Sense::click());
     response.widget_info(|| {
         let label = hint();
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
     });
     if response.has_focus() {
         ui.painter().circle_stroke(
@@ -106,9 +106,7 @@ pub fn icon_text_button(
     let padding = if label.is_empty() { 8.0 } else { 14.0 };
     let width = (icon_width + gap + galley.size().x + 2.0 * padding).max(height);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     if !ui.is_rect_visible(rect) {
         return response;
     }
@@ -241,7 +239,7 @@ pub fn nav_item(
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), selected, label)
+        egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), selected, label)
     });
     let hovered = response.hovered();
     if hovered {
@@ -344,9 +342,8 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str, on: bool) -> Response {
     let height = 32.0;
     let size = vec2(galley.size().x + 28.0, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, label)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label));
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -407,9 +404,8 @@ pub fn toggle_chip(ui: &mut Ui, palette: &Palette, label: &str, on: bool) -> Res
     let dot_space = 13.0;
     let size = vec2(galley.size().x + 26.0 + dot_space, height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, ui.is_enabled(), on, label)
-    });
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, ui.is_enabled(), on, label));
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -485,24 +481,31 @@ pub fn segmented_control_if_fits(
     segmented_control_inner(ui, palette, id, labels, selected, true)
 }
 
-fn segmented_control_inner(
-    ui: &mut Ui,
-    palette: &Palette,
-    id: egui::Id,
-    labels: &[&str],
-    selected: usize,
-    require_fit: bool,
-) -> Option<Option<usize>> {
+const SEGMENTED_PAD: f32 = 3.0;
+
+struct MeasuredSegment {
+    offset: f32,
+    width: f32,
+    galley: std::sync::Arc<egui::Galley>,
+}
+
+struct MeasuredSegments {
+    segments: Vec<MeasuredSegment>,
+    content_width: f32,
+    total_width: f32,
+}
+
+fn measure_segments(ui: &Ui, labels: &[&str], selected: usize) -> MeasuredSegments {
     if labels.is_empty() {
-        return Some(None);
+        return MeasuredSegments {
+            segments: Vec::new(),
+            content_width: 0.0,
+            total_width: 0.0,
+        };
     }
-    let spec = style_spec(ui);
-    let pad = 3.0;
-    let height = 32.0;
-    let seg_height = height - 2.0 * pad;
     let selected = selected.min(labels.len() - 1);
     let mut content_width = 0.0;
-    let segments: Vec<_> = labels
+    let segments = labels
         .iter()
         .enumerate()
         .map(|(index, label)| {
@@ -517,10 +520,46 @@ fn segmented_control_inner(
             let width = (galley.size().x + 20.0).max(52.0);
             let offset = content_width;
             content_width += width;
-            (offset, width, galley)
+            MeasuredSegment {
+                offset,
+                width,
+                galley,
+            }
         })
         .collect();
-    let total_width = content_width + pad * 2.0;
+    MeasuredSegments {
+        segments,
+        content_width,
+        total_width: content_width + SEGMENTED_PAD * 2.0,
+    }
+}
+
+/// Width a [`segmented_control`] with `labels` and `selected` will occupy.
+pub fn segmented_control_width(ui: &Ui, labels: &[&str], selected: usize) -> f32 {
+    measure_segments(ui, labels, selected).total_width
+}
+
+fn segmented_control_inner(
+    ui: &mut Ui,
+    palette: &Palette,
+    id: egui::Id,
+    labels: &[&str],
+    selected: usize,
+    require_fit: bool,
+) -> Option<Option<usize>> {
+    if labels.is_empty() {
+        return Some(None);
+    }
+    let spec = style_spec(ui);
+    let pad = SEGMENTED_PAD;
+    let height = 32.0;
+    let seg_height = height - 2.0 * pad;
+    let selected = selected.min(labels.len() - 1);
+    let MeasuredSegments {
+        segments,
+        content_width,
+        total_width,
+    } = measure_segments(ui, labels, selected);
     if require_fit && ui.available_width() < total_width {
         return None;
     }
@@ -546,7 +585,8 @@ fn segmented_control_inner(
         egui::StrokeKind::Inside,
     );
 
-    let (target_x, target_w, _) = segments[selected];
+    let target = &segments[selected];
+    let (target_x, target_w) = (target.offset, target.width);
     // Animate within the track so moving or resizing it cannot leave the thumb behind.
     let animate = |edge, fraction| {
         ui.ctx()
@@ -579,7 +619,15 @@ fn segmented_control_inner(
     super::paint_tactile_bevel(ui, palette, thumb_rect, spec.ctrl_radius);
 
     let mut chosen = None;
-    for (index, (offset, width, galley)) in segments.into_iter().enumerate() {
+    for (
+        index,
+        MeasuredSegment {
+            offset,
+            width,
+            galley,
+        },
+    ) in segments.into_iter().enumerate()
+    {
         let seg_rect = Rect::from_min_size(
             pos2(content_left + offset, content_top),
             vec2(width, seg_height),
@@ -587,7 +635,7 @@ fn segmented_control_inner(
         let response = ui.interact(seg_rect, id.with(index), Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::selected(
-                egui::WidgetType::Button,
+                egui::Role::Button,
                 ui.is_enabled(),
                 index == selected,
                 labels[index],
@@ -634,8 +682,7 @@ pub fn status_pill(ui: &mut Ui, label: &str, tint: Color32) {
     let height = (galley.size().y + 6.0).max(22.0);
     let width = galley.size().x + horizontal_padding;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), label));
     let radius = CornerRadius::same(11);
     let painter = ui.painter();
     painter.rect_filled(rect, radius, tint.gamma_multiply(0.16));
@@ -672,8 +719,7 @@ pub fn label_pill(ui: &mut Ui, palette: &Palette, label: &str, tint: Color32) ->
         .layout_no_wrap(label.to_owned(), theme::semibold(12.0), text);
     let size = galley.size() + vec2(14.0, 5.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, ui.is_enabled(), label));
     let radius = CornerRadius::same(RADIUS_SMALL + 1);
     let painter = ui.painter();
     painter.rect_filled(rect, radius, fill);
