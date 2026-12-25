@@ -6,8 +6,8 @@
 //! file, and what works without an account.
 
 use egui::{
-    Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit,
-    Ui, pos2, vec2,
+    Color32, CornerRadius, Frame, Margin, Rect, Response, RichText, Sense, Stroke, TextEdit, Ui,
+    pos2, vec2,
 };
 
 use super::settings::{self, row, row_text, setting_row};

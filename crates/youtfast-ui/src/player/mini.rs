@@ -95,8 +95,10 @@ pub fn mini(
                 || status.paused
                 || keyboard_focus
                 || focused_control(ctx, mini_controls);
-            let overlay_fade =
-                ctx.animate_bool(egui::Id::unique("mini-player-overlay-fade"), controls_visible);
+            let overlay_fade = ctx.animate_bool(
+                egui::Id::unique("mini-player-overlay-fade"),
+                controls_visible,
+            );
             if overlay_fade > 0.0 {
                 ui.painter().rect_filled(
                     rect,
@@ -343,7 +345,9 @@ mod tests {
             .unwrap();
         assert_eq!(ctx.memory(|memory| memory.focused()), Some(video));
         let controls = ctx
-            .data(|data| data.get_temp::<Vec<egui::Id>>(egui::Id::unique("mini-player-control-focus")))
+            .data(|data| {
+                data.get_temp::<Vec<egui::Id>>(egui::Id::unique("mini-player-control-focus"))
+            })
             .expect("miniplayer controls are visible");
         assert!(!controls.is_empty());
         draw(vec![egui::Event::Key {

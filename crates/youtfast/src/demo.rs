@@ -755,36 +755,27 @@ impl eframe::App for Demo {
         } else {
             self.frames >= 300
         };
-        if capture_ready && self.capture.is_some() {
-            ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
-        }
-        let capture = ui.input(|i| {
-            i.events.iter().find_map(|e| {
-                if let egui::Event::Screenshot { image, .. } = e {
-                    Some(image.clone())
-                } else {
-                    None
+        if capture_ready && let Some(path) = self.capture.take() {
+            let ctx = ui.ctx().clone();
+            ui.ctx().request_screenshot(move |image| {
+                let bytes: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_array()).collect();
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
                 }
-            })
-        });
-        if let (Some(path), Some(image)) = (&self.capture, capture) {
-            let bytes: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if image::save_buffer(
-                path,
-                &bytes,
-                image.width() as u32,
-                image.height() as u32,
-                image::ColorType::Rgba8,
-            )
-            .is_err()
-            {
-                eprintln!("could not save demo capture");
-            }
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                if image::save_buffer(
+                    &path,
+                    &bytes,
+                    image.width() as u32,
+                    image.height() as u32,
+                    image::ColorType::Rgba8,
+                )
+                .is_err()
+                {
+                    eprintln!("could not save demo capture");
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            });
         }
         if self.capture.is_some() {
             ui.ctx().request_repaint();

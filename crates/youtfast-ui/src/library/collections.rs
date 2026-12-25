@@ -396,9 +396,15 @@ pub fn page(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
             .map(|details| details.name.as_str())
             .unwrap_or(name)
             .to_owned();
-        let rename_open_id = ui.scope_id().with(("local-playlist-rename-open", id.as_str()));
-        let rename_draft_id = ui.scope_id().with(("local-playlist-rename-draft", id.as_str()));
-        let rename_input_id = ui.scope_id().with(("local-playlist-rename-input", id.as_str()));
+        let rename_open_id = ui
+            .scope_id()
+            .with(("local-playlist-rename-open", id.as_str()));
+        let rename_draft_id = ui
+            .scope_id()
+            .with(("local-playlist-rename-draft", id.as_str()));
+        let rename_input_id = ui
+            .scope_id()
+            .with(("local-playlist-rename-input", id.as_str()));
         let delete_confirm_id = ui.scope_id().with(("local-playlist-delete", id.as_str()));
         let mut renaming = ui
             .ctx()
