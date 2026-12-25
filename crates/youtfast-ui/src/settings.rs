@@ -389,8 +389,7 @@ pub(super) fn combo_width(ui: &Ui, labels: impl IntoIterator<Item = impl Into<St
 pub(super) fn switch(ui: &mut Ui, palette: &Palette, on: bool, label: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
     let enabled = ui.is_enabled();
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, on, label));
     if enabled && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }

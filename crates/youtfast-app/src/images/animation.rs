@@ -359,10 +359,16 @@ struct Manager {
 }
 
 fn manager(ctx: &Context) -> Arc<Mutex<Manager>> {
-    ctx.data_mut(|data| data.get_temp::<Arc<Mutex<Manager>>>(Id::unique(ID)).unwrap())
+    ctx.data_mut(|data| {
+        data.get_temp::<Arc<Mutex<Manager>>>(Id::unique(ID))
+            .unwrap()
+    })
 }
 pub fn install(ctx: &Context) {
-    if ctx.data(|data| data.get_temp::<Arc<Mutex<Manager>>>(Id::unique(ID)).is_some()) {
+    if ctx.data(|data| {
+        data.get_temp::<Arc<Mutex<Manager>>>(Id::unique(ID))
+            .is_some()
+    }) {
         return;
     }
     let (tx, rx) = mpsc::channel();

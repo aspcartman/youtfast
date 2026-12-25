@@ -254,9 +254,9 @@ dependencies = [
 
 [[package]]
 name = "anyhow"
-version = "1.0.104"
+version = "1.0.105"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
+checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "apple-native-keyring-store"
@@ -285,7 +285,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -1574,7 +1574,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1614,18 +1614,16 @@ dependencies = [
 
 [[package]]
 name = "fastframe-desktop"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
- "log",
- "mac-usernotifications",
  "zbus 5.19.0",
 ]
 
 [[package]]
 name = "fastframe-emoji"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "egui",
  "fastframe-fonts",
@@ -1643,8 +1641,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-fonts"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "directories",
  "egui",
@@ -1656,8 +1654,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-i18n"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "include-po",
  "polib",
@@ -1667,16 +1665,16 @@ dependencies = [
 
 [[package]]
 name = "fastframe-icons"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "egui",
 ]
 
 [[package]]
 name = "fastframe-instance"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "directories",
  "getrandom 0.4.3",
@@ -1685,8 +1683,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-now-playing"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "fastframe-desktop",
  "log",
@@ -1698,8 +1696,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-scroll"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "egui",
  "windows-sys 0.61.2",
@@ -1707,8 +1705,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-text"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "egui",
  "zbus 5.19.0",
@@ -1716,8 +1714,8 @@ dependencies = [
 
 [[package]]
 name = "fastframe-theme"
-version = "0.18.0"
-source = "git+https://github.com/aspcartman/fastframe?rev=1ce404189fbac8f14ded7f26cf1f300cfe548933#1ce404189fbac8f14ded7f26cf1f300cfe548933"
+version = "0.20.0"
+source = "git+https://github.com/crmne/fastframe?tag=v0.20.0#f142683166d072838277c8502e83786d492c00b2"
 dependencies = [
  "directories",
  "egui",
@@ -1935,12 +1933,6 @@ name = "futures-task"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
-
-[[package]]
-name = "futures-timer"
-version = "3.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 
 [[package]]
 name = "futures-util"
@@ -2899,24 +2891,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mac-usernotifications"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08adbb1b9e11709f9ce628dd7471208e5dd3ad35a245dbc81e59a36dce3f3780"
-dependencies = [
- "block2 0.6.2",
- "futures-channel",
- "futures-lite",
- "futures-timer",
- "log",
- "objc2 0.6.5",
- "objc2-core-foundation",
- "objc2-foundation 0.3.2",
- "objc2-user-notifications 0.3.2",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "malloc_buf"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3328,7 +3302,7 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.5.1",
  "objc2 0.5.3",
- "objc2-core-location 0.2.2",
+ "objc2-core-location",
  "objc2-foundation 0.2.2",
 ]
 
@@ -3362,9 +3336,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
- "block2 0.6.2",
  "dispatch2",
- "libc",
  "objc2 0.6.5",
 ]
 
@@ -3403,16 +3375,6 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-contacts",
  "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "objc2-core-location"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca347214e24bc973fc025fd0d36ebb179ff30536ed1f80252706db19ee452009"
-dependencies = [
- "objc2 0.6.5",
- "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -3554,13 +3516,13 @@ dependencies = [
  "objc2-cloud-kit",
  "objc2-core-data",
  "objc2-core-image",
- "objc2-core-location 0.2.2",
+ "objc2-core-location",
  "objc2-foundation 0.2.2",
  "objc2-link-presentation",
  "objc2-quartz-core 0.2.2",
  "objc2-symbols",
  "objc2-uniform-type-identifiers 0.2.2",
- "objc2-user-notifications 0.2.2",
+ "objc2-user-notifications",
 ]
 
 [[package]]
@@ -3605,21 +3567,8 @@ dependencies = [
  "bitflags 2.13.2",
  "block2 0.5.1",
  "objc2 0.5.3",
- "objc2-core-location 0.2.2",
+ "objc2-core-location",
  "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "objc2-user-notifications"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9df9128cbbfef73cda168416ccf7f837b62737d748333bfe9ab71c245d76613e"
-dependencies = [
- "bitflags 2.13.2",
- "block2 0.6.2",
- "objc2 0.6.5",
- "objc2-core-location 0.3.2",
- "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -3682,7 +3631,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4407,7 +4356,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4463,7 +4412,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5088,7 +5037,7 @@ dependencies = [
  "getrandom 0.3.4",
  "once_cell",
  "rustix 1.1.5",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -5237,9 +5186,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",
@@ -6079,7 +6028,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6561,7 +6510,7 @@ dependencies = [
  "log",
  "resvg 0.45.1",
  "serde",
- "skrifa 0.49.0",
+ "skrifa 0.50.0",
  "url",
 ]
 

@@ -498,8 +498,7 @@ fn menu_switch_row(
     on: bool,
 ) -> bool {
     let (rect, response) = menu_row(ui);
-    response
-        .widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, label));
     let pill_size = vec2(34.0, 18.0);
     let pill = Rect::from_center_size(
         pos2(rect.right() - 16.0 - pill_size.x / 2.0, rect.center().y),

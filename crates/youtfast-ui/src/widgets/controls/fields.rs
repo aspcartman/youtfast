@@ -200,9 +200,8 @@ pub fn search_field_with_submit(
     let submitted = if let Some(label) = submit_label {
         let button = Rect::from_center_size(search_center, vec2(28.0, 28.0));
         let submit = ui.interact(button, id.with("submit"), Sense::click());
-        submit.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label)
-        });
+        submit
+            .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
         paint_search_button(ui, palette, &submit, Icon::Search, 16.0);
         submit.clicked()
     } else {

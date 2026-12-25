@@ -39,7 +39,8 @@ pub(super) fn sidebar(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
                 // A global id keyed by button (`push_id`'s widget ids still
                 // follow the row's position), so focus and the switch's
                 // animation travel with the row when it moves.
-                let row = egui::UiBuilder::new().scope_id(egui::Id::unique(("sidebar-row", entry.button)));
+                let row = egui::UiBuilder::new()
+                    .scope_id(egui::Id::unique(("sidebar-row", entry.button)));
                 // A moved row slides from the place it had: the picture
                 // only, the row itself is already where it goes.
                 let place = ui.ctx().animate_value_with_time(
