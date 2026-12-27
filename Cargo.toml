@@ -18,7 +18,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 rust-version = "1.98"
 license = "GPL-3.0-only"
@@ -49,27 +49,25 @@ serde_json = "1"
 log = "0.4"
 # Rotated local logs; all messages pass the application privacy redactor.
 env_logger = "0.11"
-# The whole UI, on stock egui 0.38: glow, where egui_glow blits libmpv's
-# OpenGL framebuffer; youtfast-mpv adds wgpu on macOS, where libmpv's OpenGL
-# picture reaches Metal through an IOSurface.
+# The whole UI, on stock egui 0.38. Linux and Windows use glow (the video is
+# drawn by libmpv's OpenGL renderer into a texture egui_glow blits on screen);
+# macOS adds the wgpu (Metal) feature and bridges libmpv via IOSurface.
 # `links` lets the native integration open browser URLs emitted by the UI.
 # `clipboard` (arboard) backs copy and paste in text fields: without it
 # Cmd/Ctrl+V pasted nothing.
 eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "glow", "default_fonts", "links", "wayland", "x11", "persistence"] }
+# macOS zero-copy video bridge: wraps IOSurface frames from libmpv's dedicated
+# CGL context as Metal textures for egui_wgpu (crates/youtfast-mpv/src/render/metal.rs).
+# The versions wgpu-hal already uses, so they add no build and their types are wgpu's own.
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceBase", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"] }
 egui = "0.38"
 # Backend supplies bytes, including disk hits; egui only needs decoders.
 egui_extras = { version = "0.38", default-features = false, features = ["image"] }
 # Rasterize the static white icon set at build time, not on the interface thread.
 resvg = { version = "0.45", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
-# macOS: mpv renders into an IOSurface that Metal shows as wgpu texture
-# (crates/youtfast-mpv/src/render/metal.rs). The versions wgpu-hal already
-# uses, so they add no build and their types are wgpu's own.
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFString"] }
-objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
-objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLDevice", "MTLTexture", "MTLResource", "MTLPixelFormat", "MTLTypes", "objc2-io-surface"] }
-# The wl_display or X11 Display handed to libmpv, so hardware decoding can
-# share frames with the GL context instead of copying them back.
 raw-window-handle = "0.6"
 # The backend runtime: yt-dlp runs as a child process off the UI thread.
 # `time` bounds credential-store calls; a locked keyring must not hang.
@@ -148,6 +146,8 @@ roxmltree = "0.21"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "query", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 rustls-platform-verifier = "0.7"
+# Local Google Cast v2 receivers speak TLS over TCP on port 8009.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 # Each target's native credential store provider for keyring-core.
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
 apple-native-keyring-store = { version = "1.0.2", features = ["keychain"] }

@@ -22,18 +22,46 @@ are the distribution record.
 - **Drag to reorder video tabs**: drag a tab in the sidebar's Tabs section to another place; a line marks where it will land, and the new order is remembered with the tabs.
 - **Sidebar scrollbar** floats over the rows instead of reserving a gutter, giving tab titles and channel names that width back.
 - **Collapsed sidebar unfolds on hover**: resting the pointer on the icon rail for 50 ms slides the full sidebar out over the page, without moving the page or a playing video; it folds back when the pointer leaves.
-- **Video tabs are remembered**: the tabs open when YouTFast quits come back on the next launch as background tabs; none plays until chosen, and it resumes where history left it. They stay on this device: device sync and backups leave them out.
 - **Theater mode** keeps the sidebar, and with it the video tabs, on screen.
-- **Smooth scrolling while a video plays**: mpv no longer holds the interface thread until each video frame's display time (about 13 ms per frame at 60 fps), and on macOS the copy of each frame for Metal is fenced instead of waited for with `glFinish`; drawing the video now costs the interface under 1 ms per frame at p90.
-- **macOS**: the app adds Homebrew's `/opt/homebrew/bin` and `/usr/local/bin` to its own `PATH` at startup, so yt-dlp is found when launched from the Dock or Finder even when Launch Services ignores `Info.plist`'s `LSEnvironment`.
 - **Video tabs** moved from the strip above the page into a Tabs section of the sidebar, between the views and the subscribed channels; the whole sidebar now scrolls as one list instead of only its channels.
 
 ### Fixed
 
-- **macOS colours on wide-gamut displays**: the window was left untagged, so macOS showed its sRGB colours unconverted on Display P3 screens and video looked oversaturated and orange next to a browser; wgpu-hal 30.0.2 tags it as sRGB.
 - **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
-- **Paste and copy in text fields**: the window's clipboard support was not built in, so Cmd/Ctrl+V pasted nothing into the search field.
-- **macOS**: launching no longer shows a "Where is use_default?" application picker; YouTFast names itself as the notifying application before its first notification.
+
+## [0.15.0] - 2026-12-25
+
+### Added
+
+- Remember open video tabs across launches and reopen them in the background without autoplaying.
+- Resume videos from your YouTube account watch history and display account watch progress on video cards when signed in.
+- Native Google Cast v2 support (TLS over port 8009 with mDNS discovery, IP
+  probing, YouTube app launch/join, volume control, and Lounge playback) without
+  requiring an external `catt` installation.
+- While connected to a TV, opening videos plays them directly on the TV,
+  player, miniplayer, picture-in-picture and desktop media-key controls forward
+  to the TV, and disconnecting or stopping restores the TV's playback position
+  locally (paused).
+- Code-paired TVs are saved locally across restarts and can be removed at any
+  time with **Forget**.
+
+### Changed
+
+- Removed the external `catt` helper requirement for Google Cast; SponsorBlock
+  TV skipping now uses Lounge advertisement-aware playback telemetry across
+  Google Cast, DIAL and code-paired TVs.
+- On macOS, the interface now renders through `wgpu`/Metal instead of OpenGL,
+  bridging `libmpv` (with VideoToolbox hardware decoding) through a dedicated
+  CGL context and a fence-synchronized three-`IOSurface` ring buffer with sRGB
+  color-space presentation. Linux and Windows continue to use OpenGL (`glow`).
+
+### Fixed
+
+- Videos published by several channels together show their channel again.
+- Disable libmpv's clipboard backend to avoid 100% CPU usage on Wayland after copying images.
+- Keep scrolling and interface animations smooth while video plays by rendering libmpv frames without blocking the UI thread.
+- **macOS**: prepend Homebrew's bin directories to `PATH` at startup so Dock and Finder launches find `yt-dlp`, and set YouTFast's bundle ID before desktop notifications to avoid the `use_default` AppleScript prompt.
+- Do not reopen the window in full screen if the application was closed while watching a video in full screen.
 
 ## [0.14.0] - 2026-12-17
 
@@ -669,7 +697,8 @@ macOS Apple Silicon. Interactive Windows/macOS qualification is still pending.
 These exclusions are scope decisions, not completed features promised for a
 specific next version. See [ROADMAP.md](ROADMAP.md) for follow-up gates.
 
-[Unreleased]: https://github.com/bcosta19/youtfast/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/bcosta19/youtfast/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/bcosta19/youtfast/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/bcosta19/youtfast/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/bcosta19/youtfast/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/bcosta19/youtfast/compare/v0.12.0...v0.13.0

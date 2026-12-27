@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use eframe::glow::{self, HasContext};
 
-use super::{GetProcAddress, NativeDisplay, RepaintTarget};
+use super::{
+    GetProcAddress, NONBLOCKING, NativeDisplay, RepaintTarget, render_params, skip_render_params,
+};
 use crate::{Error, Handle, ffi};
 
 /// # Safety
@@ -183,34 +185,15 @@ impl RenderContext {
     /// # Safety
     ///
     /// The GL context must be current.
-    pub(super) unsafe fn render(
-        &self,
-        mut fbo: ffi::mpv_opengl_fbo,
-        timed: bool,
-    ) -> Result<(), Error> {
-        let mut block = c_int::from(timed);
+    pub(super) unsafe fn render(&self, mut fbo: ffi::mpv_opengl_fbo) -> Result<(), Error> {
+        // Never block waiting for the frame's target time: this runs on the
+        // UI thread, where mpv's default stalls scrolling and animations.
+        let mut block = NONBLOCKING;
         // The framebuffer is blitted 1:1 onto egui's target, which has
         // OpenGL's bottom-up rows like a default framebuffer: mpv flips for
         // that. If the picture ever shows upside down, this is the switch.
         let mut flip_y: c_int = 1;
-        let mut params = [
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_OPENGL_FBO,
-                data: (&raw mut fbo).cast(),
-            },
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_FLIP_Y,
-                data: (&raw mut flip_y).cast(),
-            },
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
-                data: (&raw mut block).cast(),
-            },
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_INVALID,
-                data: std::ptr::null_mut(),
-            },
-        ];
+        let mut params = render_params(&mut fbo, &mut flip_y, &mut block);
         // SAFETY: valid render context and parameters; context current.
         let code = unsafe { ffi::mpv_render_context_render(self.ptr, params.as_mut_ptr()) };
         if code < 0 {
@@ -220,29 +203,15 @@ impl RenderContext {
         }
     }
 
-    /// Consume a frame without drawing. Preserve presentation timing during
-    /// playback; the idle cleanup pass has no frame to present.
+    /// Consumes a frame without drawing or blocking for presentation timing.
     ///
     /// # Safety
     ///
     /// The GL context must be current.
-    pub(super) unsafe fn skip_render(&self, timed: bool) -> Result<(), Error> {
+    pub(super) unsafe fn skip_render(&self) -> Result<(), Error> {
         let mut skip: c_int = 1;
-        let mut block = c_int::from(timed);
-        let mut params = [
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_SKIP_RENDERING,
-                data: (&raw mut skip).cast(),
-            },
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
-                data: (&raw mut block).cast(),
-            },
-            ffi::mpv_render_param {
-                type_: ffi::MPV_RENDER_PARAM_INVALID,
-                data: std::ptr::null_mut(),
-            },
-        ];
+        let mut block = NONBLOCKING;
+        let mut params = skip_render_params(&mut skip, &mut block);
         // SAFETY: valid render context and terminated params; context current.
         let code = unsafe { ffi::mpv_render_context_render(self.ptr, params.as_mut_ptr()) };
         if code < 0 {

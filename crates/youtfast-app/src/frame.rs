@@ -1,7 +1,7 @@
 //! One frame: what eframe runs before and while drawing, and at exit.
 
 use super::{
-    Action, App, Mpv, SlotKind, VOLUME_SAVE_AFTER, WarmPool, glow, images, instance, navigation,
+    Action, App, SlotKind, VOLUME_SAVE_AFTER, WarmPool, glow, images, instance, navigation,
     now_playing, player, theme,
 };
 
@@ -64,8 +64,12 @@ impl eframe::App for App {
                 now_playing::Effect::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             }
         }
-        self.media
-            .update(&self.state, self.player.as_ref().map(Mpv::status));
+        let media_status = super::cast::effective_status(
+            &self.state,
+            self.player.as_ref(),
+            self.cast_local_skipped,
+        );
+        self.media.update(&self.state, media_status.as_deref());
         // The keyboard cursor restarts at the top of a changed list.
         let key = (self.state.view, navigation::cursor_key(&self.state));
         if key != self.cursor_key {
@@ -108,11 +112,15 @@ impl eframe::App for App {
         let mut actions = Vec::new();
         self.state.can_go_back = !self.back.is_empty();
         self.state.can_go_forward = !self.forward.is_empty();
-        let status = self.player.as_ref().map(Mpv::status);
+        let status = super::cast::effective_status(
+            &self.state,
+            self.player.as_ref(),
+            self.cast_local_skipped,
+        );
         (self.views)(
             ui,
             &mut self.state,
-            status,
+            status.as_deref(),
             self.surface.as_ref(),
             &mut actions,
         );
@@ -134,8 +142,8 @@ impl eframe::App for App {
         for action in actions {
             self.apply(&ctx, action);
         }
-        if self.remember_open_tabs() {
-            self.save_library();
+        if self.sync_open_tabs() {
+            self.save_local_library();
         }
     }
 
@@ -144,7 +152,10 @@ impl eframe::App for App {
         self.cast_worker.take();
         // The position of the video playing, written here and now: the
         // backend may not get to a queued save before the process ends.
-        if let (Some(video), Some(player)) = (&self.state.watching, &self.player)
+        if let Some((id, position, duration)) = self.state.cast.exit_position() {
+            self.state.library.set_position(&id, position, duration);
+        } else if !self.cast_local_skipped
+            && let (Some(video), Some(player)) = (&self.state.watching, &self.player)
             && !video.live
         {
             let status = player.status();
@@ -152,14 +163,14 @@ impl eframe::App for App {
                 .library
                 .set_position(&video.id, status.position, status.duration);
         }
-        self.remember_open_tabs();
         // A volume changed in the last second is not saved yet.
+        self.sync_open_tabs();
         self.backend
             .save_final(&self.state.library, &self.state.settings, &self.dirs);
         self.backend
             .save_downloads_final(&self.state.downloads, &self.dirs);
-        // The renderer goes first, with the GL context current, and mpv
-        // after it, as libmpv requires.
+        // The renderer goes first (with the GL context current on glow, or
+        // its own CGL context on macOS), and mpv after it, as libmpv requires.
         if let Some(surface) = self.surface.take() {
             surface.destroy(gl);
         }

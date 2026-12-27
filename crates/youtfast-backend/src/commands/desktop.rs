@@ -25,11 +25,36 @@ pub(super) async fn set_alerts_every(context: &Context, minutes: u32) {
     }
 }
 
+/// Shows a desktop notification. Blocking (D-Bus on Linux): call off the runtime.
+pub(crate) fn show_notification(summary: &str, body: &str) -> bool {
+    // macOS: without an application set, mac-notification-sys asks AppleScript
+    // for the bundle id of an app named "use_default" before its first
+    // notification, triggering a "Where is use_default?" prompt. Name ours once.
+    #[cfg(target_os = "macos")]
+    {
+        static APPLICATION: std::sync::Once = std::sync::Once::new();
+        APPLICATION.call_once(|| {
+            if notify_rust::set_application("io.github.bcosta19.YouTFast").is_err() {
+                log::warn!("could not name the notifying application");
+            }
+        });
+    }
+    notify_rust::Notification::new()
+        .appname("YouTFast")
+        .summary(summary)
+        .body(body)
+        .icon("youtfast")
+        .show()
+        .is_ok()
+}
+
 pub(super) fn notify(videos: Vec<Video>, language: Locale) {
     // notify-rust's zbus backend blocks on D-Bus; off the runtime.
     tokio::task::spawn_blocking(move || {
         let (summary, body) = youtfast_logic::alerts::notify_text(&videos, language);
-        show_notification(&summary, &body);
+        if !show_notification(&summary, &body) {
+            log::warn!("the desktop notification failed");
+        }
     });
 }
 
@@ -92,32 +117,9 @@ pub(super) fn notify_update(
     tokio::task::spawn_blocking(move || {
         let (summary, body) =
             youtfast_desktop::updater::notify_update_text(&version, kind, auto_installed, language);
-        show_notification(&summary, &body);
+        if !show_notification(&summary, &body) {
+            log::warn!("the desktop notification failed");
+        }
     });
 }
 
-/// Shows a desktop notification. Blocking (D-Bus on Linux): call it off the
-/// runtime.
-pub(crate) fn show_notification(summary: &str, body: &str) {
-    // macOS: without an application set, mac-notification-sys asks AppleScript
-    // for the bundle id of an app named "use_default" before its first
-    // notification, and macOS shows "Where is use_default?". Name ours once.
-    #[cfg(target_os = "macos")]
-    {
-        static APPLICATION: std::sync::Once = std::sync::Once::new();
-        APPLICATION.call_once(|| {
-            if let Err(error) = notify_rust::set_application("io.github.bcosta19.YouTFast") {
-                log::warn!("could not name the notifying application: {error}");
-            }
-        });
-    }
-    if let Err(error) = notify_rust::Notification::new()
-        .appname("YouTFast")
-        .summary(summary)
-        .body(body)
-        .icon("youtfast")
-        .show()
-    {
-        log::warn!("the desktop notification failed: {error}");
-    }
-}

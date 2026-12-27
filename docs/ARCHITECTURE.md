@@ -66,14 +66,14 @@ All paths below are relative to [`crates/`](../crates/).
 | `youtfast-ui` | `frame`: shell with `topbar`, `sidebar`, `shortcuts` and `toast`; `palette`: command palette modal; `player`, `watch`, `downloads`, `library`, `widgets`, `settings`, `account`: presentation; `bench`: frame-cost harness |
 | `youtfast-app` | `App`: runtime handles; `state`, `snapshots`, `history_cache`, `listing_caches`: view state; `lifecycle`, `frame`, `events`, `apply`: startup, frame loop, backend events and actions; `loading`, `watch`, `downloads`, `selection`, `accounts`, `notifications`, `player`, `images`, `dearrow`, `device_sync`, `now_playing` |
 | `youtfast-backend` | `lib`: interface handle; `protocol`: `Command`, `Event`, `Slot`; `runtime` and `context`: worker startup and shared state; `dispatch`: task ordering; `commands/`: routing and domain handlers; `loading`: deadlines and cancellation; `recommendations`: For you candidates; `sessions`: account changes; `persistence`: background writers and final saves; `downloads`: signed-out download queue manager; `sync`: direct peer-to-peer device library listener and client |
-| `youtfast-cast` | `src/lib.rs`: Google Cast adapter; `dial`: discovery/app lifecycle; `lounge`: YouTube on TV transport |
+| `youtfast-cast` | `src/lib.rs`: worker & TV casting coordinator; `castv2`: native Google Cast v2 over TLS (`8009`); `dial`: mDNS/SSDP discovery & DIAL app lifecycle; `lounge`: YouTube on TV transport |
 | `youtfast-youtube` | `backoff`: shared request circuit; `innertube`: data/account API; `ytdlp`: extraction JSON; `download`: signed-out yt-dlp runner, line parser and progress tracker; `extras`: captions/storyboards; `thumbs`: bounded image cache; `sponsorblock`: segments; `dearrow`: community titles/thumbnails |
 | `youtfast-logic` | `alerts`, `history`, `recommend`, `video_tabs`, `warm_pool`: pure decisions over application data |
 | `youtfast-storage` | `library`, `settings`, `downloads`, `recommendations`, `account`, `takeout`, `backup`, `sync`, `paths`: persistence, disposable local recommendation cache, credentials, imports, exports and device sync |
 | `youtfast-desktop` | `instance`: single instance; `diagnostics`: redacted logs; `updater`: verified release installation |
 | `youtfast-core` | `model`, `download`, `util`, `links`, `privacy`: shared types, formatting, URL parsing and controlled errors; no IO or drawing |
 | `youtfast-i18n` | Build script compiles catalogs from `assets/i18n` |
-| `youtfast-mpv` | `ffi`: client API 2.x; `Mpv`: handle ownership and native calls; `loading`, `controls`, `events`, `tracks`: load options, playback commands, event ordering and status; `render`: OpenGL video surface (blitted by egui_glow, or on macOS shared with wgpu/Metal through an IOSurface in `render/metal.rs`); `memory`: Linux/glibc allocator tuning, heap trimming and system memory pressure |
+| `youtfast-mpv` | `ffi`: client API 2.x; `Mpv`: handle ownership and native calls; `loading`, `controls`, `events`, `tracks`: load options, playback commands, event ordering and status; `render`: OpenGL (`glow`) video surface on Linux/Windows and `wgpu`/Metal surface with dedicated CGL context and 3-`IOSurface` ring on macOS; `memory`: Linux/glibc allocator tuning, heap trimming and system memory pressure |
 | `youtfast-appearance` | `theme`, `icons`, `icon_loader`, `desktop_font`, `coverage`: palette, transitions, installed fonts, the bundled emoji and fallback faces, colour emoji, and desktop integration. `build.rs` rasterizes the white Lucide SVGs into 128 px alpha masks (the largest icon, 32 pt, at 4× scale); `icon_loader` serves them at the physical size egui asks for, so production has no runtime SVG renderer |
 
 Feature modules keep their public paths stable and delegate to private submodules.
@@ -149,9 +149,8 @@ flowchart TB
     RetryResult -->|Yes| Wait
     RetryResult -->|No| Error
     Wait --> Decode[mpv decodes video stream]
-    Decode --> FBO[OpenGL render API draws into framebuffer]
-    FBO --> Blit[egui_glow callback blits inside the video rectangle]
-    FBO --> Surface[macOS: the framebuffer is an IOSurface egui draws as a wgpu texture]
+    Decode --> FBO[libmpv OpenGL render API draws into FBO]
+    FBO --> Blit[Linux/Windows: egui_glow blits<br/>macOS: CGL copies to 3-IOSurface ring -> Metal/wgpu]
 ```
 
 A failed retry also ends in the playback error. Bot checks and rate limits
@@ -186,9 +185,9 @@ stateDiagram-v2
 | Quality | `mpv::FORMAT` follows the selected quality; Auto is bounded to 1080p |
 | Buffer budget | Standard: up to 60s ahead (`demuxer-hysteresis-secs=30`), capped at 150 MiB ahead / 50 MiB behind; Compact: up to 30s ahead (`demuxer-hysteresis-secs=15`), capped at 50 / 20 MiB, selected by `Settings::playback_buffer` |
 | Memory reclamation | On Linux/glibc, `memory::configure_allocator` bounds per-thread arenas and `M_MMAP_THRESHOLD` (128 KiB), `Mpv` clears `ytdl_hook` JSON on `stop`, emits `Event::Idle` and calls `malloc_trim(0)` on file end / confirmed idle, and `VideoSurface::release_if_idle` deletes the offscreen FBO and runs a `MPV_RENDER_PARAM_SKIP_RENDERING` render pass on the GL thread after mpv confirms idle so `vo_libmpv` frees its internal video textures |
-| UI thread never waits (macOS) | Under Metal `mpv_render_context_render` runs with `BLOCK_FOR_TARGET_TIME` 0 (sleeping until the frame's display time stalled scrolling; the OpenGL blit path keeps upstream's timed render); the copy into the IOSurface ring is fenced, and a surface becomes the front only once its fence has signalled, never through `glFinish` |
-| GL lifetime | Create lazily with the GL context current; fast local video loads wait for the first render callback before opening the file; free in `App::on_exit` before mpv; dropping a surface never frees GL objects without a context |
-| Scrolling | The first accepted frame uses an offscreen target. An unclipped, full-window video can then render directly to the default framebuffer while the interface is quiet: the back buffer is not preserved, so mpv renders a direct picture again on every repaint, and three repaints without a new frame within a second (`render::Redraws`) return to the offscreen blit until a whole second passes without them. Other views keep a full-sized offscreen target and restore egui's scissor before blitting. Fully clipped surfaces release the target and redraw from mpv on return. Waiting for a file does not allocate a target. |
+| Non-blocking presentation timing | `mpv_render_context_render` runs with `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0` for both `render` and `skip_render` across GL and Metal/CGL backends, and `Mpv` sets `video-timing-offset = 0` so mpv signals frames when due instead of 50 ms early without sleeping for presentation timing (GL drawing and driver synchronization still run on the UI thread) |
+| GL / Metal lifetime | Create lazily on the first render callback; fast local video loads wait for it before opening the file; free in `App::on_exit` before mpv. On Linux/Windows (`glow`), dropping a surface never frees GL objects without a context. On macOS (`wgpu`/Metal), `VideoSurface` owns a dedicated offscreen CGL context (preserving VideoToolbox hardware decoding) and copies from mpv's `GL_RGBA8` FBO into a 3-`IOSurface` ring guarded by GL fence sync (`glFenceSync`/`glFlush`, never `glFinish`), wrapped zero-copy as `MTLPixelFormat::BGRA8Unorm` / `wgpu::Texture` for `egui_wgpu`, with `wgpu-hal` >= 30.0.2 configuring macOS sRGB color space on `CAMetalLayer`. |
+| Scrolling | The first accepted frame uses an offscreen target. On Linux/Windows (`glow`), an unclipped, full-window video can then render directly to the default framebuffer while the interface is quiet: the back buffer is not preserved, so mpv renders a direct picture again on every repaint, and three repaints without a new frame within a second (`render::gl_surface::Redraws`) return to the offscreen blit until a whole second passes without them; other views keep a full-sized offscreen target and restore egui's scissor before blitting. On macOS (`wgpu`/Metal), video always renders into the offscreen CGL FBO and 3-`IOSurface` ring (tracking in-flight Metal reads via `RenderPass::on_submitted_work_done`), sampling with UV cropping (`render::ring::scroll_uv_rect`) inside egui's clamped viewport and scissor rect so partially scrolled video keeps its aspect ratio. On every platform, fully clipped surfaces release the target and redraw from mpv on return, and waiting for a file does not allocate a target. |
 | Adaptive streaming | `watch::BufferPolicy` samples recent compressed bitrate at most every ten seconds. Resolution floors and 25% bitrate headroom stay within the selected byte ceilings. A buffering interruption, including one after a seek, restores those ceilings until a minute passes without buffering; adaptation then resumes. |
 | Aspect | Size from `Status::video_aspect` (`video-out-params/aspect`, after autorotate) |
 | Native integration | Pass Wayland/X11 display handles to mpv for hardware-decoding interop; the eframe fork exposes `CreationContext::get_proc_address` |
@@ -212,16 +211,17 @@ Closing it pauses playback; desktop Play returns via `App::show_playing`.
 completely out of view; returning sets `State::watch_scroll_to_video`.
 When both destinations queue the same surface in one viewport pass, the
 fully clipped callback yields to the visible one before touching mpv or GL.
-Without a visible destination the callback consumes due frames with a timed
+Without a visible destination the callback consumes due frames with a non-blocking
 mpv skip, without allocating or drawing a target. On return it redraws the
 retained frame even if paused and the framebuffer size has not changed.
 Pop-out picture-in-picture opens a deferred viewport (requesting always-on-top
 where supported). Wayland compositors can match its `youtfast-pip` app ID.
-Alongside the in-window mini player, `player::pip` uses `eframe`'s `glow` backend
-(wgpu on macOS, where mpv keeps its own CGL context and every viewport draws the
-same IOSurface texture); the glow backend shares one OpenGL context across viewports while switching surfaces,
-and `VideoSurface::set_viewport` routes `frame_ready` repaints to the active
-viewport.
+Alongside the in-window mini player, `player::pip` uses `eframe`'s active
+backend (`glow` on Linux/Windows, sharing one OpenGL context across viewports;
+`wgpu`/Metal on macOS, sharing one `wgpu::Device` and `egui_wgpu::Renderer`
+across viewports while `VideoSurface` renders through its own offscreen CGL
+context and `IOSurface` ring), and `VideoSurface::set_viewport` routes
+`frame_ready` repaints to the active viewport.
 Client-event wakeups always target root, which drains them in `App::logic`.
 
 ```mermaid
@@ -267,8 +267,16 @@ Arrows here show data/processing paths. The client pins its web version and
 user agent in source: no version discovery, disk cache or response reports.
 `visitorData` is fetched once per client; a refused client version requires a
 source update. Requests use English/US (`hl`, `gl`); history maps only exact
-Today/Yesterday headings to UTC dates, preserving other headings and account
-order when merging device resume metadata.
+Today/Yesterday headings to UTC dates, parses per-item watch progress into
+`HistoryRow::left`, and preserves account order when merging device resume
+metadata. When signed in, playback start and video card progress bars merge
+account and device progress through `youtfast_logic::history::resume` (cached
+via `State::account_history_index` by generation and length, anchored to
+`State::history_requested_at`, and refreshed on view loads at most every
+5 minutes without probing when the YouTube request gate allows background
+requests). History rows use `State::watch_progress` so positions below
+`RESUME_MARGIN` still show a progress bar matching their timestamp note, while
+playback resume uses `State::resume_position`.
 
 | Parser/transport contract | Detail |
 |---|---|
@@ -278,7 +286,7 @@ order when merging device resume metadata.
 | Comments | `commentSurfaceKey` resolves attachments and voice transcripts; written content wins over a transcript; thread priority marks pinned comments |
 | Continuations | Both endpoint and button forms can load comment replies/pages; authenticated continuations keep their session context |
 | Links in rich text | `Span` maps same-video timestamps, including `0:00`, to seeks; other video/channel/web links retain their target |
-| TLS | All transports use `reqwest`. InnerTube uses the OS verifier (`rustls-platform-verifier`, cached process-wide via `PLATFORM_TLS`); thumbnails, DeArrow, SponsorBlock and the updater use `youtfast-http` with Mozilla roots, isolated from authenticated clients. Only thumbnails automatically follow redirects. The updater validates each destination. DIAL LAN HTTP reuses a plain client. |
+| TLS | All HTTP transports use `reqwest`. InnerTube uses the OS verifier (`rustls-platform-verifier`, cached process-wide via `PLATFORM_TLS`); thumbnails, DeArrow, SponsorBlock and the updater use `youtfast-http` with Mozilla roots, isolated from authenticated clients. Only thumbnails automatically follow redirects. The updater validates each destination. DIAL LAN HTTP reuses a plain client. Google Cast v2 (`youtfast-cast::castv2`) uses `tokio-rustls` on port 8009 with a module-local `SelfSigned` verifier strictly gated on `local_address(host)` and never carries cookies, accounts or Lounge tokens. |
 | History sync | Explicitly opt-in; one report per playback after two seconds of active play, bound to the session at playback start; HTTPS YouTube tracking hosts only, no redirects |
 | SponsorBlock | Off by default; requests use the first four hex digits of the video ID's SHA-256, never the full ID; per-category behaviors (`auto_skip`, `manual_skip`, `seek_bar_only`, `ignore`) apply to `skip` and `mute` segment actions |
 | DeArrow | Off by default; branding requests send the first four hex digits of the video ID's SHA-256, cap the decoded response at 1 MiB and keep only the selected branding in a bounded in-memory cache (`DEARROW_CACHE_LIMIT`); optional community thumbnails from `dearrow-thumb.ajay.app` send the video ID and are kept in memory only (`thumbs::is_memory_only`), never written to disk. Disabling thumbnails revokes their queued requests and outstanding replies; disabling both switches also revokes branding lookups |
@@ -415,10 +423,10 @@ sequenceDiagram
 
 | Stored data | Location and guarantees |
 |---|---|
-| Library | `paths::Dirs::library`: device subscriptions, history/resume positions, Watch later, hidden videos and blocked channels, the open video tabs (`open_tabs`, kept in step after each frame's actions and on exit, reopened as background tabs on launch; never synced or backed up), and device-only playlists (`local-` prefix, up to 200 playlists × 5,000 videos). Resume timestamps are pruned with history. Legacy device-scoped playlist IDs are replaced with randomly generated IDs and atomically saved at startup before syncing. |
+| Library | `paths::Dirs::library`: device subscriptions, history/resume positions, Watch later, hidden videos and blocked channels, open video tabs (`open_tabs`, device-only, bounded to `OPEN_TABS_LIMIT`, reopened in the background on launch and excluded from device sync and backups), and device-only playlists (`local-` prefix, up to 200 playlists × 5,000 videos). Resume timestamps are pruned with history. Legacy device-scoped playlist IDs are replaced with randomly generated IDs and atomically saved at startup before syncing. |
 | Feed filter persistence | Rebuild indexes on deserialization, keeping the newest 5,000 unique hidden video IDs and 1,000 unique blocked channels. |
 | Device sync | Optional peer-to-peer sync over Tailscale, NetBird, or private LAN addresses. Local addresses shown in Settings (`sync::local_sync_endpoints`) exclude container/VM bridges, classify VPN interfaces (Tailscale, NetBird, WireGuard, ZeroTier, generic VPN, or local network), and are refined off the UI thread from `tailscale`/`netbird status --json` (`DeviceSyncAddresses`) so macOS `utunN` and renamed adapters show the right VPN icon. `youtfast-backend::sync::transport` completes a Noise `NNpsk0` handshake with a generated 256-bit pairing key before either endpoint sends an encrypted library snapshot. Without a peer address a round finds devices three ways: `sync::discovery` reads `tailscale status --json` and `netbird status --json` (parsed in `youtfast-storage::sync`, output never logged); `sync::lan` broadcasts a 43-byte query on the listen port, answered on its own task by the listener's UDP socket (at most 16 answers a second, never waiting on the socket), with an HMAC-SHA-256 tag under the key over a random nonce, and replies bound to the query's nonce, so datagrams prove the key without revealing or linking it and replays answer nothing; and each snapshot's `peers` field shares the devices the sender completed exchanges with (private addresses only, at most 32; this tells other key holders your devices' private addresses), which the round contacts once more and an inbound exchange queues for the next round. Shared devices that don't answer are not retried for 10 minutes; with an address set, a device neither shares nor follows shared devices. Rounds try every candidate, eight exchanges at a time; the devices reached plus those that connected in during the round are remembered (up to 32), searches are reused for 10 minutes, and `DeviceSyncCompleted` carries one snapshot per device reached. Snapshots are capped at 64 MiB and tombstone maps at 2,000 entries each. Accounts, sessions, alert timestamps, and settings stay local. Reconfiguration cancels active exchanges and the app discards stale device-sync events using a generation independent of the YouTube session. |
-| Settings | `paths::Dirs::settings`: playback, appearance and other preferences; new persisted fields need `#[serde(default)]` |
+| Settings | `paths::Dirs::settings`: playback, appearance, locally saved code-paired TVs (`linked_tvs`, capped at `MAX_LINKED_TVS`, never synced or exported) and other preferences; new persisted fields need `#[serde(default)]` |
 | Downloads | `paths::Dirs::downloads`: device-local restartable download queue and history (bounded to 500 records, evicting oldest Finished/Failed first and never active work), persisted through its own `SaveGate` and `App::on_exit` final save; partial files live in `<cache>/downloads/partial/<id>/` and saved thumbnails in `<data>/downloads/thumbnails/` |
 | Local recommendation cache | `paths::Dirs::recommendations_cache` (`<cache>/recommendations.json`): disposable `0o600` cache of up to 64 public local recommendation candidate pages (capped at 4 MiB, fresh for 30 min, stale preview up to 24 h), written with `write_atomic_cache`; corrupt or version-mismatched files are silently ignored |
 | Invalid input | Preserve invalid JSON/UTF-8 before defaults become writable; read failures or failed backups stop startup |
@@ -537,19 +545,30 @@ a one-time notice) and completely independent of signed-in accounts:
 ```mermaid
 flowchart LR
     Action[Explicit cast action] --> Worker[Lazy serialized worker]
-    Worker --> Catt[catt helper]
-    Catt --> Cast[Google Cast TV]
-    Worker --> DIAL[DIAL discovery + app lifecycle]
+    Worker --> CastV2[Native Cast v2 TLS :8009]
+    CastV2 --> Cast[Google Cast TV]
+    Worker --> DIAL[mDNS/SSDP discovery + DIAL lifecycle]
     DIAL --> TV[Selected local TV]
     Worker --> Lounge[YouTube Lounge transport]
     Lounge --> Linked[Paired YouTube on TV screen]
     Hint[Samsung AirPlay advert] -. Discovery hint only .-> DIAL
 ```
 
-The worker is outside the interface and InnerTube session runtime. Discovery
-alone never starts playback, and an AirPlay advert never authorizes AirPlay
-transport. Lounge pairing IDs/tokens live only in its worker; account cookies,
-raw helper output, TV addresses and transport errors are not persisted.
+The worker runs outside the interface and InnerTube session runtime. Native
+Cast v2 (`castv2.rs`) probes port 8009, launches/joins YouTube (`233637DE`) to
+obtain its Lounge `screenId` via `urn:x-cast:com.google.youtube.mdx`, closes
+YouTube (verifying session ownership), and adjusts receiver volume; playback,
+seeking and SponsorBlock skips run over `lounge.rs` for all three routes. Its
+`SelfSigned` verifier stays confined to `castv2.rs` (checked by
+`tools/http_check.py`) and every connection checks `local_address(host)` first.
+Discovery alone never starts playback, and an AirPlay advert never authorizes
+AirPlay transport. While connected to a TV, opening videos routes directly to
+the TV, player/miniplayer/PiP/MPRIS (`now_playing`) controls forward to it, and
+disconnecting or stopping restores the TV's position locally without
+auto-playing. Lounge tokens live only in worker memory; only explicitly
+code-paired TV screen IDs and names are stored locally in `Settings::linked_tvs`
+(with a **Forget** action). Account cookies, TV LAN addresses and raw transport
+errors are never persisted or logged.
 
 ## Desktop and view conventions
 
