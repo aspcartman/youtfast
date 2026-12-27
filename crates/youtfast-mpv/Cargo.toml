@@ -1,6 +1,6 @@
 [package]
 name = "youtfast-mpv"
-description = "libmpv for YouTFast: the player, its properties and its OpenGL picture"
+description = "libmpv for YouTFast: the player, its properties and its video surface"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

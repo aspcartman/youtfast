@@ -45,7 +45,7 @@ impl WarmSlot {
         }
     }
 
-    /// Destroys the OpenGL render context before dropping `Mpv` during `on_exit`.
+    /// Destroys the video render context before dropping `Mpv` during `on_exit`.
     pub(crate) fn destroy(mut self, gl: Option<&glow::Context>) {
         if let Some(surface) = self.surface.take() {
             surface.destroy(gl);
@@ -116,10 +116,7 @@ impl App {
     pub(super) fn spawn_player_slot(&self) -> Result<(Mpv, Option<VideoSurface>), mpv::Error> {
         let ctx = self.backend.context();
         let player = new_warm_player(ctx, &self.state.settings, self.playback_browser.as_deref())?;
-        let surface = self
-            .gpu
-            .clone()
-            .map(|gpu| VideoSurface::new(player.handle(), gpu, ctx.clone()));
+        let surface = self.create_surface(player.handle(), ctx);
         Ok((player, surface))
     }
 }

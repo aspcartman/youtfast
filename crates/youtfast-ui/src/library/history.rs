@@ -225,14 +225,7 @@ fn history_card(
         note
     });
     let video = row.video;
-    let fraction = row
-        .device
-        .and_then(|watched| {
-            video
-                .duration
-                .map(|duration| (watched.position / duration) as f32)
-        })
-        .or_else(|| widgets::watched(&state.library, video));
+    let fraction = widgets::watched_progress(state, video);
     let selected = state.is_cursor(index);
     ui.push_id(&video.id, |ui| {
         let response = widgets::video_card_noted(
@@ -301,6 +294,7 @@ mod tests {
                     account_history: Listing::Ready(vec![HistoryRow {
                         video: Video::from_id("account-only".into()),
                         when: Some("Today".into()),
+                        left: None,
                     }]),
                     ..Default::default()
                 };
@@ -309,6 +303,7 @@ mod tests {
                     video: Video::from_id("device-only".into()),
                     at: 0,
                     position: 0.0,
+                    finished: false,
                 }]);
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -370,10 +365,12 @@ mod tests {
                 HistoryRow {
                     video: Video::from_id("shared".into()),
                     when: Some("Today".into()),
+                    left: None,
                 },
                 HistoryRow {
                     video: Video::from_id("account-only".into()),
                     when: Some("Today".into()),
+                    left: None,
                 },
             ]),
             ..Default::default()
@@ -386,6 +383,7 @@ mod tests {
             video: local,
             at: 0,
             position: 42.0,
+            finished: false,
         }]);
         assert_eq!(state.history_source(), None);
         assert_eq!(state.source(), Source::Account);
@@ -428,13 +426,16 @@ mod tests {
             ctx.enable_accesskit();
             youtfast_appearance::theme::install_fonts(&ctx);
             let mut state = State::default();
-            state.library.set_history((0..5)
-                .map(|index| Watched {
-                    video: Video::from_id(format!("history{index:04}")),
-                    at: 0,
-                    position: 0.0,
-                })
-                .collect());
+            state.library.set_history(
+                (0..5)
+                    .map(|index| Watched {
+                        video: Video::from_id(format!("history{index:04}")),
+                        at: 0,
+                        position: 0.0,
+                        finished: false,
+                    })
+                    .collect(),
+            );
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 2400.0))),
@@ -471,6 +472,7 @@ mod tests {
                 video,
                 at,
                 position: 0.0,
+                finished: false,
             }
         };
         let mut state = State {
@@ -478,6 +480,7 @@ mod tests {
             account_history: Listing::Ready(vec![HistoryRow {
                 video: Video::from_id("account-only".into()),
                 when: Some("Today".into()),
+                left: None,
             }]),
             history_requested_at: Some(1_000_000),
             ..Default::default()
@@ -525,6 +528,7 @@ mod tests {
         state.account_history.items_mut().push(HistoryRow {
             video: Video::from_id("later".into()),
             when: Some("Today".into()),
+            left: None,
         });
         assert_eq!(state.history_rows().len(), 3);
         state.history_filter = HistoryFilter::Device;

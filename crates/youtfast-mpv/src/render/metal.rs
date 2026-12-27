@@ -1,708 +1,789 @@
-//! mpv's picture under wgpu on Metal.
+//! macOS `wgpu`/Metal video surface backed by a dedicated CGL context and a
+//! 3-`IOSurface` ring buffer.
 //!
-//! libmpv only renders with OpenGL (or into CPU memory). Here mpv gets a CGL
-//! context of its own, on the UI thread, and renders into a GL framebuffer of
-//! ours. Each new frame is copied on the GPU into the next of a few
-//! IOSurfaces behind a GL fence, and that surface is shown once a later
-//! frame finds the fence signalled; Metal wraps each IOSurface as a texture
-//! egui shows as an image. Metal therefore only ever samples a surface GL has
-//! finished with, while GL writes one Metal is no longer reading, and the UI
-//! thread never waits for the GPU (`glFinish` cost it milliseconds). Drawing
-//! straight into one shared surface let Metal catch mpv mid-render and flash
-//! a blank frame. Hardware decoding keeps working: mpv hands VideoToolbox
-//! frames to its context the way it does in eframe's.
+//! Pipeline per frame:
+//! 1. `libmpv` (with VideoToolbox hwdec) renders into a `GL_RGBA8` FBO on a
+//!    dedicated offscreen CGL context (`FLIP_Y = 0`, top-down rows).
+//! 2. `glBlitFramebuffer` copies on the GPU into the next free `IOSurface`
+//!    slot (`GL_TEXTURE_RECTANGLE`, `BGRA8`), guarded by a GL fence sync +
+//!    `glFlush` (no `glFinish`).
+//! 3. Each `IOSurface` is wrapped zero-copy as an `MTLTexture` (`BGRA8Unorm`)
+//!    and imported into `wgpu` via `wgpu_hal::metal::Device::texture_from_raw`.
+//! 4. An `egui_wgpu::Callback` samples the newest fence-signaled slot inside
+//!    egui's Metal render pass, tracking in-flight Metal reads via
+//!    `RenderPass::on_submitted_work_done` so CGL never overwrites a slot
+//!    Metal is still reading, and applying UV cropping when scrolled partially
+//!    off-screen so the aspect ratio stays exact.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
-use std::sync::Arc;
+use std::ffi::c_int;
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use eframe::egui_wgpu::RenderState;
-use eframe::glow::{self, HasContext};
-use eframe::wgpu;
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString};
-use objc2_io_surface::{
-    IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceHeight, kIOSurfacePixelFormat,
-    kIOSurfaceWidth,
-};
-use objc2_metal::{MTLDevice, MTLPixelFormat, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage};
+use eframe::{egui_wgpu, glow, wgpu};
 
-use super::gl::Target;
-use super::{GetProcAddress, Inner, Phase, new_picture};
-use crate::ffi;
+use super::ring::{FenceStatus, scroll_uv_rect, target_dimensions};
+use super::{Frame, Phase, RepaintTarget, new_picture};
+use crate::{Handle, ffi};
 
-type CGLContextObj = *mut c_void;
-type CGLPixelFormatObj = *mut c_void;
+mod cgl;
+mod iosurface;
 
-#[link(name = "OpenGL", kind = "framework")]
-unsafe extern "C" {
-    fn CGLChoosePixelFormat(
-        attribs: *const i32,
-        pix: *mut CGLPixelFormatObj,
-        npix: *mut i32,
-    ) -> i32;
-    fn CGLDestroyPixelFormat(pix: CGLPixelFormatObj) -> i32;
-    fn CGLCreateContext(pix: CGLPixelFormatObj, share: CGLContextObj, ctx: *mut CGLContextObj)
-    -> i32;
-    fn CGLDestroyContext(ctx: CGLContextObj) -> i32;
-    fn CGLSetCurrentContext(ctx: CGLContextObj) -> i32;
-    fn CGLGetCurrentContext() -> CGLContextObj;
-    fn CGLTexImageIOSurface2D(
-        ctx: CGLContextObj,
-        target: u32,
-        internal_format: u32,
-        width: i32,
-        height: i32,
-        format: u32,
-        kind: u32,
-        surface: *const IOSurfaceRef,
-        plane: u32,
-    ) -> i32;
+use cgl::{CglContext, CglRenderContext, GL_RGBA8, GlFence};
+use iosurface::{RingTarget, SlotReadGuard, VideoBlitPipeline};
+
+/// Bounded wait (16 ms) used only when no previously completed ring slot exists
+/// (first frame or right after resize) so we never display an empty surface.
+const FIRST_FRAME_WAIT_TIMEOUT_NS: u64 = 16_000_000;
+
+/// Maximum consecutive recoverable render/fence errors that trigger automatic
+/// retry repaints before waiting for the next mpv update or resize.
+const MAX_RETRY_FAILURES: u8 = 3;
+
+#[derive(Clone)]
+pub struct VideoSurface {
+    inner: Arc<Mutex<MetalInner>>,
 }
 
-unsafe extern "C" {
-    fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+struct ReadyPaint {
+    bind_group: wgpu::BindGroup,
+    gpu_reads: Arc<AtomicUsize>,
 }
 
-// CGL pixel format attributes: a 3.2 core profile, hardware only, any GPU.
-const CGL_PFA_OPENGL_PROFILE: i32 = 99;
-const CGL_OGLP_VERSION_3_2_CORE: i32 = 0x3200;
-const CGL_PFA_ACCELERATED: i32 = 73;
-const CGL_PFA_ALLOW_OFFLINE_RENDERERS: i32 = 96;
-const RTLD_LAZY: i32 = 0x1;
-// GL enums glow has no name for on every target.
-const GL_UNSIGNED_INT_8_8_8_8_REV: u32 = 0x8367;
-/// 'BGRA', the IOSurface pixel format Metal reads as `BGRA8Unorm`.
-const PIXEL_FORMAT_BGRA: i32 = 0x4247_5241;
-/// How many surfaces take turns. wgpu keeps up to two frames in flight, so
-/// the one GL writes next is never one Metal may still be reading.
-const RING: usize = 3;
-
-/// mpv's CGL context and the surfaces its picture is shown through.
-pub(super) struct Bridge {
-    context: CGLContextObj,
-    gl: glow::Context,
-    get_proc_address: GetProcAddress,
-    ring: Vec<Surface>,
-    /// The surface egui shows.
-    front: usize,
-    /// Whether the front surface holds a picture yet.
-    front_ready: bool,
-    /// The fence after the copy into the surface after `front`, which
-    /// becomes the front once it signals.
-    pending: Option<glow::NativeFence>,
-    /// How many times mpv rendered into the target, and the count when a
-    /// surface was last copied: whether the ring is behind.
-    renders: u64,
-    copied: u64,
+struct MetalInner {
+    mpv: Arc<Handle>,
+    target_format: wgpu::TextureFormat,
+    repaint: Arc<RepaintTarget>,
+    visible_pass: Option<(egui::ViewportId, u64)>,
+    cgl: Option<CglContext>,
+    render: Option<CglRenderContext>,
+    ring: Option<RingTarget>,
+    ready_paint: Option<ReadyPaint>,
+    frame: Frame,
+    /// `mpv_target` holds a freshly rendered visible frame that still needs to
+    /// be copied into an `IOSurface` ring slot once one becomes free.
+    pending_copy: bool,
+    /// Consecutive recoverable failures (bounds retry repaints).
+    consecutive_failures: u8,
+    frame_info_missing: bool,
+    failed: bool,
+    pending_renderer_release: bool,
 }
 
-/// Whether the surface was shown in `pass` or the one before it in the same
-/// viewport. Nothing here runs after layout as egui_glow's callbacks do, so a
-/// hidden destination cannot know yet whether a visible one follows it.
-pub(super) fn recent(shown: Option<(egui::ViewportId, u64)>, pass: (egui::ViewportId, u64)) -> bool {
-    shown.is_some_and(|(viewport, nr)| viewport == pass.0 && pass.1 <= nr + 1)
-}
-
-/// An IOSurface, the GL framebuffer drawing into it, and its egui texture.
-struct Surface {
-    _surface: CFRetained<IOSurfaceRef>,
-    framebuffer: glow::NativeFramebuffer,
-    texture: glow::NativeTexture,
-    id: egui::TextureId,
-    width: i32,
-    height: i32,
-}
-
-impl Bridge {
-    /// Makes a core-profile CGL context and loads its functions.
-    unsafe fn new() -> Result<Self, String> {
-        let attribs = [
-            CGL_PFA_OPENGL_PROFILE,
-            CGL_OGLP_VERSION_3_2_CORE,
-            CGL_PFA_ACCELERATED,
-            CGL_PFA_ALLOW_OFFLINE_RENDERERS,
-            0,
-        ];
-        // SAFETY: plain CGL and dl calls with valid out-pointers.
-        unsafe {
-            let mut pixel_format = std::ptr::null_mut();
-            let mut count = 0;
-            if CGLChoosePixelFormat(attribs.as_ptr(), &mut pixel_format, &mut count) != 0
-                || pixel_format.is_null()
-            {
-                return Err("no OpenGL pixel format".into());
-            }
-            let mut context = std::ptr::null_mut();
-            let error = CGLCreateContext(pixel_format, std::ptr::null_mut(), &mut context);
-            CGLDestroyPixelFormat(pixel_format);
-            if error != 0 || context.is_null() {
-                return Err(format!("no OpenGL context ({error})"));
-            }
-            let library = dlopen(
-                c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(),
-                RTLD_LAZY,
-            );
-            if library.is_null() {
-                CGLDestroyContext(context);
-                return Err("OpenGL.framework did not load".into());
-            }
-            // The handle stays loaded for the process; an address is Send.
-            let library = library as usize;
-            let get_proc_address: GetProcAddress = Arc::new(move |name: &CStr| {
-                dlsym(library as *mut c_void, name.as_ptr()) as *const c_void
-            });
-            // glow reads GL_VERSION as it loads: the context must be current.
-            let previous = CGLGetCurrentContext();
-            CGLSetCurrentContext(context);
-            let gl = glow::Context::from_loader_function_cstr(|name| get_proc_address(name));
-            CGLSetCurrentContext(previous);
-            Ok(Self {
-                context,
-                gl,
-                get_proc_address,
-                ring: Vec::new(),
-                front: 0,
-                front_ready: false,
-                pending: None,
-                renders: 0,
-                copied: 0,
-            })
+impl VideoSurface {
+    pub fn new(
+        mpv: Arc<Handle>,
+        target_format: wgpu::TextureFormat,
+        repaint: egui::Context,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(MetalInner {
+                mpv,
+                target_format,
+                repaint: Arc::new(RepaintTarget::new(repaint)),
+                visible_pass: None,
+                cgl: None,
+                render: None,
+                ring: None,
+                ready_paint: None,
+                frame: Frame::default(),
+                pending_copy: false,
+                consecutive_failures: 0,
+                frame_info_missing: false,
+                failed: false,
+                pending_renderer_release: false,
+            })),
         }
     }
 
-    /// Makes mpv's context current and returns the one it replaced.
-    unsafe fn enter(&self) -> CGLContextObj {
-        // SAFETY: the context is alive until `destroy_metal`.
-        unsafe {
-            let previous = CGLGetCurrentContext();
-            CGLSetCurrentContext(self.context);
-            previous
-        }
-    }
-
-    /// Deletes the surfaces' GL objects and frees their egui textures. mpv's
-    /// context current.
-    unsafe fn drop_ring(&mut self, state: &RenderState) {
-        if let Some(fence) = self.pending.take() {
-            // SAFETY: the caller has the context current.
-            unsafe { self.gl.delete_sync(fence) };
-        }
-        self.front_ready = false;
-        let mut renderer = state.renderer.write();
-        for surface in self.ring.drain(..) {
-            // SAFETY: the caller has the context current.
-            unsafe {
-                self.gl.delete_framebuffer(surface.framebuffer);
-                self.gl.delete_texture(surface.texture);
-            }
-            renderer.free_texture(&surface.id);
-        }
-    }
-}
-
-/// A `width`×`height` IOSurface with a GL framebuffer drawing into it and an
-/// egui texture showing it through `state`'s Metal device.
-unsafe fn new_surface(
-    gl: &glow::Context,
-    context: CGLContextObj,
-    state: &RenderState,
-    width: i32,
-    height: i32,
-) -> Result<Surface, String> {
-    let surface = {
-        let keys: [&CFString; 4] = unsafe {
-            [
-                kIOSurfaceWidth,
-                kIOSurfaceHeight,
-                kIOSurfaceBytesPerElement,
-                kIOSurfacePixelFormat,
-            ]
-        };
-        let values = [
-            CFNumber::new_i32(width),
-            CFNumber::new_i32(height),
-            CFNumber::new_i32(4),
-            CFNumber::new_i32(PIXEL_FORMAT_BGRA),
-        ];
-        let values: Vec<&CFNumber> = values.iter().map(|value| &**value).collect();
-        let properties = CFDictionary::from_slices(&keys, &values);
-        // SAFETY: the dictionary holds the keys IOSurfaceCreate reads.
-        unsafe { IOSurfaceRef::new(properties.as_opaque()) }.ok_or("no IOSurface")?
-    };
-
-    // Metal's view first: nothing GL needs deleting if it fails.
-    let view = {
-        // SAFETY: the device is only read for its raw handle.
-        let device = unsafe { state.device.as_hal::<wgpu::hal::api::Metal>() }
-            .ok_or("the wgpu device is not Metal")?;
-        // SAFETY: a plain descriptor for a 2D texture.
-        let descriptor = unsafe {
-            MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::BGRA8Unorm,
-                width as usize,
-                height as usize,
-                false,
-            )
-        };
-        descriptor.setUsage(MTLTextureUsage::ShaderRead);
-        let raw = device
-            .raw_device()
-            .newTextureWithDescriptor_iosurface_plane(&descriptor, &surface, 0)
-            .ok_or("Metal could not wrap the IOSurface")?;
-        let extent = wgpu::Extent3d {
-            width: width as u32,
-            height: height as u32,
-            depth_or_array_layers: 1,
-        };
-        // SAFETY: `raw` is a 2D BGRA8Unorm texture of `extent`, one layer
-        // and one mip level, made on the device wgpu uses.
-        let texture = unsafe {
-            let hal = wgpu::hal::metal::Device::texture_from_raw(
-                raw,
-                wgpu::TextureFormat::Bgra8Unorm,
-                MTLTextureType::Type2D,
-                1,
-                1,
-                wgpu::hal::CopyExtent {
-                    width: extent.width,
-                    height: extent.height,
-                    depth: 1,
-                },
-                None,
-            );
-            state.device.create_texture_from_hal::<wgpu::hal::api::Metal>(
-                hal,
-                &wgpu::TextureDescriptor {
-                    label: Some("mpv picture"),
-                    size: extent,
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Bgra8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                },
-                wgpu::TextureUses::RESOURCE,
-            )
-        };
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
-    };
-
-    // SAFETY: GL calls with mpv's context current.
-    unsafe {
-        let texture = gl.create_texture()?;
-        gl.bind_texture(glow::TEXTURE_RECTANGLE, Some(texture));
-        let error = CGLTexImageIOSurface2D(
-            context,
-            glow::TEXTURE_RECTANGLE,
-            glow::RGBA,
-            width,
-            height,
-            glow::BGRA,
-            GL_UNSIGNED_INT_8_8_8_8_REV,
-            &*surface,
-            0,
+    /// Routes mpv frame-ready repaints to `viewport` (or the root viewport
+    /// when `None`).
+    pub fn set_viewport(&self, viewport: Option<egui::ViewportId>) {
+        let repaint = Arc::clone(
+            &self
+                .inner
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .repaint,
         );
-        gl.bind_texture(glow::TEXTURE_RECTANGLE, None);
-        if error != 0 {
-            gl.delete_texture(texture);
-            return Err(format!("could not bind the IOSurface ({error})"));
+        repaint.set_viewport(viewport);
+    }
+
+    /// Queues the video into `rect` of the current egui frame.
+    pub fn paint(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let inner = Arc::clone(&self.inner);
+        let pass = (ui.ctx().viewport_id(), ui.ctx().cumulative_pass_nr());
+        let clip = ui.clip_rect().intersect(ui.ctx().content_rect());
+        let visible = rect.intersect(clip).is_positive();
+        {
+            let mut inner = inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if visible {
+                inner.visible_pass = Some(pass);
+            }
+            inner.repaint.set_viewport(Some(pass.0));
         }
-        let framebuffer = match gl.create_framebuffer() {
-            Ok(framebuffer) => framebuffer,
+        let callback = VideoPaintCallback {
+            inner,
+            rect,
+            pass,
+            clipped: !visible,
+        };
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            if visible { rect } else { clip },
+            callback,
+        ));
+    }
+
+    /// Whether libmpv is still waiting for its first CGL render context.
+    pub fn renderer_pending(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.render.is_none() && !inner.failed
+    }
+
+    /// Creates the CGL and libmpv render contexts in a paint callback without
+    /// drawing video. Fast local loads need it before mpv opens video output.
+    pub fn prepare_renderer(&self, ui: &egui::Ui) {
+        if !self.renderer_pending() {
+            return;
+        }
+        let rect = egui::Rect::from_min_size(ui.ctx().content_rect().min, egui::vec2(1.0, 1.0));
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            MaintenanceCallback {
+                inner: Arc::clone(&self.inner),
+                kind: MaintenanceKind::PrepareRenderer,
+            },
+        ));
+    }
+
+    /// A new video is opening or playback stopped: the ring still holds the
+    /// old picture.
+    pub fn forget(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.frame.forget();
+        inner.ready_paint = None;
+        inner.pending_copy = false;
+    }
+
+    /// Arms a one-shot no-draw CGL pass after mpv confirms idle so `vo_libmpv`
+    /// releases its internal VideoToolbox/video textures.
+    pub fn release_renderer(&self) {
+        let repaint = {
+            let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if inner.frame.allowed() {
+                return;
+            }
+            inner.pending_renderer_release = true;
+            Arc::clone(&inner.repaint)
+        };
+        repaint.request_root();
+    }
+
+    /// Releases only the GL FBO and `IOSurface` ring while a paused player
+    /// rests in the warm pool, keeping CGL and `mpv_render_context` alive.
+    pub fn release_target(&self, ui: &egui::Ui) {
+        let has_target = self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ring
+            .is_some();
+        if !has_target {
+            return;
+        }
+        let pass = (ui.ctx().viewport_id(), ui.ctx().cumulative_pass_nr());
+        let rect = egui::Rect::from_min_size(ui.ctx().content_rect().min, egui::vec2(1.0, 1.0));
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            MaintenanceCallback {
+                inner: Arc::clone(&self.inner),
+                kind: MaintenanceKind::ReleaseTarget(pass),
+            },
+        ));
+    }
+
+    /// Error, timeout or audio-only presentation: invalidate the picture and
+    /// release the ring targets. Does not signal mpv idle.
+    pub fn discard_picture(&self, ui: &egui::Ui) {
+        let needs_cleanup = {
+            let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if inner.frame.allowed() || inner.ring.is_some() {
+                inner.frame.forget();
+                inner.ready_paint = None;
+                inner.pending_copy = false;
+            }
+            !inner.frame.allowed() && (inner.ring.is_some() || inner.pending_renderer_release)
+        };
+        if needs_cleanup {
+            self.schedule_idle_cleanup(ui);
+        }
+    }
+
+    /// When no video is playing, schedules a lightweight pass to delete the
+    /// ring targets and, once mpv confirms idle, run a `SKIP_RENDERING` pass.
+    pub fn release_if_idle(&self, ui: &egui::Ui) {
+        let needs_cleanup = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            !inner.frame.allowed() && (inner.ring.is_some() || inner.pending_renderer_release)
+        };
+        if needs_cleanup {
+            self.schedule_idle_cleanup(ui);
+        }
+    }
+
+    fn schedule_idle_cleanup(&self, ui: &egui::Ui) {
+        let rect = egui::Rect::from_min_size(ui.ctx().content_rect().min, egui::vec2(1.0, 1.0));
+        ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+            rect,
+            MaintenanceCallback {
+                inner: Arc::clone(&self.inner),
+                kind: MaintenanceKind::IdleCleanup,
+            },
+        ));
+    }
+
+    /// mpv loaded the selected file: its frames may be shown now.
+    pub fn allow_frames(&self) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.frame.allow();
+        inner.consecutive_failures = 0;
+    }
+
+    /// Whether the current video's first frame is still to come, and the
+    /// renderer can still draw it.
+    pub fn waiting_for_frame(&self) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        matches!(inner.frame.phase, Phase::Waiting | Phase::Loaded) && !inner.failed
+    }
+
+    /// Frees the libmpv render context, GL/IOSurface ring, and dedicated CGL
+    /// context before the [`crate::Mpv`] it draws is dropped.
+    pub fn destroy(&self, _gl: Option<&glow::Context>) {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner.teardown(false);
+    }
+}
+
+impl MetalInner {
+    fn ensure_renderer(&mut self) {
+        if self.render.is_some() || self.failed {
+            return;
+        }
+        let cgl = if let Some(cgl) = self.cgl.as_ref() {
+            cgl
+        } else {
+            match CglContext::new() {
+                Ok(cgl) => self.cgl.insert(cgl),
+                Err(error) => {
+                    log::error!("could not start macOS CGL context for video: {error}");
+                    self.failed = true;
+                    self.repaint.request_root();
+                    return;
+                }
+            }
+        };
+        let _guard = match cgl.make_current() {
+            Ok(guard) => guard,
             Err(error) => {
-                gl.delete_texture(texture);
-                return Err(error);
+                log::error!("could not make macOS CGL context current: {error}");
+                self.failed = true;
+                self.repaint.request_root();
+                return;
             }
         };
-        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
-        gl.framebuffer_texture_2d(
-            glow::FRAMEBUFFER,
-            glow::COLOR_ATTACHMENT0,
-            glow::TEXTURE_RECTANGLE,
-            Some(texture),
-            0,
-        );
-        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-        if status != glow::FRAMEBUFFER_COMPLETE {
-            gl.delete_framebuffer(framebuffer);
-            gl.delete_texture(texture);
-            return Err(format!("framebuffer incomplete (0x{status:x})"));
-        }
-        let id = state.renderer.write().register_native_texture(
-            &state.device,
-            &view,
-            wgpu::FilterMode::Linear,
-        );
-        Ok(Surface {
-            _surface: surface,
-            framebuffer,
-            texture,
-            id,
-            width,
-            height,
-        })
-    }
-}
-
-impl Inner {
-    /// mpv's context, made on first use; its lookup becomes the one the
-    /// render context is created with.
-    fn take_bridge(&mut self) -> Option<Bridge> {
-        if let Some(bridge) = self.bridge.take() {
-            return Some(bridge);
-        }
-        if self.failed {
-            return None;
-        }
-        // SAFETY: plain CGL setup.
-        match unsafe { Bridge::new() } {
-            Ok(bridge) => {
-                self.get_proc_address = Arc::clone(&bridge.get_proc_address);
-                Some(bridge)
-            }
+        // SAFETY: `cgl` is current via `_guard`.
+        match unsafe { CglRenderContext::new(&self.mpv, &self.repaint) } {
+            Ok(render) => self.render = Some(render),
             Err(error) => {
                 log::error!("could not start the video renderer: {error}");
                 self.failed = true;
-                None
             }
         }
+        self.repaint.request_root();
     }
 
-    /// Creates the render context without drawing video.
-    pub(super) fn prepare_metal(&mut self) {
-        let Some(bridge) = self.take_bridge() else {
-            return;
-        };
-        // SAFETY: mpv's context is current around the creation.
-        unsafe {
-            let previous = bridge.enter();
-            self.ensure_renderer();
-            CGLSetCurrentContext(previous);
+    /// Frees the GL FBO and `IOSurface` ring while keeping CGL + mpv alive.
+    ///
+    /// Returns `true` when no ring remains allocated (either already absent or
+    /// cleanly deleted with CGL current). If making CGL current fails, retains
+    /// ownership of `self.ring` so GL objects are never dropped without
+    /// deleting their GL names.
+    fn release_ring(&mut self) -> bool {
+        self.ready_paint = None;
+        self.pending_copy = false;
+        if self.ring.is_none() {
+            return true;
         }
-        self.bridge = Some(bridge);
+        let Some(cgl) = self.cgl.as_ref() else {
+            return false;
+        };
+        let Ok(_guard) = cgl.make_current() else {
+            log::warn!("could not make CGL current to release video ring; will retry");
+            return false;
+        };
+        if let Some(ring) = self.ring.take() {
+            // SAFETY: `cgl` is current via `_guard`.
+            unsafe { ring.delete() };
+        }
+        true
     }
 
-    /// Has mpv render when a frame is due, copies a new frame into the next
-    /// surface, and shows the front surface in `rect` as an egui image. A
-    /// hidden surface (`!visible`) only consumes due frames, unless it was
-    /// `shown_recently`: another destination is then drawing it.
-    pub(super) fn paint_metal(
+    /// Frees libmpv's render context, the ring targets, and the CGL context.
+    ///
+    /// If `make_current()` fails during an explicit `destroy()` call, retains
+    /// the `(cgl, render, ring)` tuple so `Drop` can retry. Only during final
+    /// `Drop` (`final_drop == true`) does an unrecoverable `make_current()`
+    /// failure detach mpv's update callback and leak the renderer together with
+    /// its owning CGL context rather than destroying CGL out from under mpv.
+    fn teardown(&mut self, final_drop: bool) {
+        self.ready_paint = None;
+        self.pending_copy = false;
+        if self.cgl.is_none() && self.render.is_none() && self.ring.is_none() {
+            return;
+        }
+        let made_current = self.cgl.as_ref().and_then(|cgl| cgl.make_current().ok());
+        if let Some(_guard) = made_current {
+            let render = self.render.take();
+            let ring = self.ring.take();
+            // SAFETY: `cgl` is current via `_guard`; free mpv render context
+            // and GL objects before dropping `_guard` and destroying `cgl`.
+            unsafe {
+                if let Some(render) = render {
+                    render.free();
+                }
+                if let Some(ring) = ring {
+                    ring.delete();
+                }
+            }
+            drop(_guard);
+            self.cgl = None;
+        } else if final_drop {
+            if let Some(render) = self.render.take() {
+                render.detach_callback();
+                std::mem::forget(render);
+            }
+            if let Some(ring) = self.ring.take() {
+                std::mem::forget(ring);
+            }
+            if let Some(cgl) = self.cgl.take() {
+                std::mem::forget(cgl);
+            }
+            log::debug!("video renderer and CGL context left for process exit");
+        } else {
+            log::warn!("could not make CGL current during destroy; deferring teardown to drop");
+        }
+    }
+
+    fn record_recoverable_failure(&mut self) {
+        record_recoverable_failure(&mut self.consecutive_failures, &self.repaint);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_draw(
         &mut self,
-        ui: &egui::Ui,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        screen: &egui_wgpu::ScreenDescriptor,
+        blit: &VideoBlitPipeline,
         rect: egui::Rect,
-        visible: bool,
-        shown_recently: bool,
+        pass: (egui::ViewportId, u64),
+        clipped: bool,
     ) {
-        if !visible && shown_recently {
+        if clipped && self.visible_pass == Some(pass) {
             return;
         }
-        let Some(state) = self.metal.clone() else {
-            return;
-        };
-        let scale = ui.ctx().pixels_per_point();
-        let width = (rect.width() * scale).round() as i32;
-        let height = (rect.height() * scale).round() as i32;
-        if visible && (width <= 0 || height <= 0) {
-            return;
-        }
-        let Some(mut bridge) = self.take_bridge() else {
-            return;
-        };
         self.pending_renderer_release = false;
-        // SAFETY: mpv's context is current from `enter` until it is put back.
-        let shown = unsafe {
-            let previous = bridge.enter();
-            self.ensure_renderer();
-            let shown = if self.failed {
-                false
-            } else if visible {
-                self.render_metal(&mut bridge, &state, width, height)
-            } else {
-                self.skip_metal();
-                false
-            };
-            CGLSetCurrentContext(previous);
-            shown
-        };
-        if bridge.pending.is_some() {
-            // Look at the fence again next frame, even if no video frame comes.
-            ui.ctx().request_repaint();
-        }
-        if shown {
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            let id = bridge.ring[bridge.front].id;
-            ui.painter().image(id, rect, uv, egui::Color32::WHITE);
-        }
-        self.bridge = Some(bridge);
-    }
-
-    /// The hidden surface: consumes mpv's due frame without drawing it. The
-    /// target and the ring stay, so the picture is there on return. mpv's
-    /// context current.
-    unsafe fn skip_metal(&mut self) {
-        let Some(render) = self.render.as_ref() else {
+        self.ensure_renderer();
+        if self.failed {
+            self.ready_paint = None;
             return;
-        };
-        // SAFETY: the caller has mpv's context current.
-        unsafe {
-            let frame_due =
-                ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
-            if self.frame.allowed() && frame_due {
-                let first = self.frame.phase == Phase::Loaded
-                    && render
-                        .next_frame_info()
-                        .is_none_or(|frame| new_picture(frame.flags));
-                match render.skip_render(false) {
-                    Ok(()) => self.frame.skipped(first),
-                    Err(error) => log::warn!("mpv could not skip a frame: {error}"),
-                }
-            }
         }
-    }
+        // Drive completed Metal submissions so `SlotReadGuard` drops before we
+        // check which ring slots are free to write.
+        let _ = device.poll(wgpu::PollType::Poll);
 
-    /// Brings the `width`x`height` target up to date, as `Inner::draw` does
-    /// for the offscreen blit, and copies it to the ring. Returns whether the
-    /// front surface holds a picture to show. mpv's context current.
-    unsafe fn render_metal(
-        &mut self,
-        bridge: &mut Bridge,
-        state: &RenderState,
-        width: i32,
-        height: i32,
-    ) -> bool {
-        // SAFETY: the caller has mpv's context current.
-        unsafe {
-            if self.frame.discard_target()
-                && let Some(old) = self.target.take()
-            {
-                old.delete(&bridge.gl);
-            }
-            let Some(render) = self.render.as_ref() else {
-                return false;
-            };
-            let frame_due =
-                ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
-            if !self.frame.allowed() {
-                // No framebuffer while the extractor is resolving the stream.
-                return false;
-            }
-            let resized = self
-                .target
-                .as_ref()
-                .is_none_or(|target| target.width != width || target.height != height);
-            if resized {
-                if let Some(old) = self.target.take() {
-                    old.delete(&bridge.gl);
-                }
-                match Target::new(&bridge.gl, width, height) {
-                    Ok(target) => self.target = Some(target),
-                    Err(error) => {
-                        log::error!("could not make the video framebuffer: {error}");
-                        return false;
-                    }
-                }
-            }
-            let Some(target) = self.target.as_ref() else {
-                return false;
-            };
-            if frame_due || resized || self.frame.phase == Phase::NeedsRedraw {
-                let next = render.next_frame_info();
-                if frame_due && next.is_none() && !self.frame_info_missing {
-                    self.frame_info_missing = true;
-                    log::warn!("mpv did not report the next frame; using its update flag instead");
-                }
-                let destination = ffi::mpv_opengl_fbo {
-                    fbo: target.framebuffer.0.get() as c_int,
-                    w: target.width,
-                    h: target.height,
-                    internal_format: glow::RGBA8 as c_int,
-                };
-                // Never timed: this is the UI thread, and sleeping until the
-                // frame's display time stalled every egui frame while a video
-                // played. egui shows the frame on its next present anyway.
-                match render.render(destination, false) {
-                    Ok(()) => {
-                        bridge.renders += 1;
-                        self.frame
-                            .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags)));
-                    }
-                    Err(error) => {
-                        log::warn!("mpv could not draw a frame: {error}");
-                        if resized {
-                            // Nothing drew into the new target.
-                            return false;
-                        }
-                    }
-                }
-            }
-            // A target that holds the previous video, or a new one with no
-            // frame yet, is not shown: the black backing egui drew stays.
-            self.frame.visible() && copy_to_ring(bridge, target, state, resized)
-        }
-    }
-
-    /// Deletes the framebuffer and the surfaces of a player resting in the
-    /// warm pool; mpv keeps its frame for the redraw on return.
-    pub(super) fn release_target_metal(&mut self) {
-        let (Some(mut bridge), Some(state)) = (self.bridge.take(), self.metal.clone()) else {
-            return;
-        };
-        // SAFETY: mpv's context is current around the deletion.
-        unsafe {
-            let previous = bridge.enter();
-            if let Some(old) = self.target.take() {
-                old.delete(&bridge.gl);
+        if clipped {
+            if self.ring.is_some() && self.release_ring() {
                 self.frame.target_released();
             }
-            bridge.drop_ring(&state);
-            CGLSetCurrentContext(previous);
+            let (Some(cgl), Some(render)) = (self.cgl.as_ref(), self.render.as_ref()) else {
+                return;
+            };
+            let Ok(_guard) = cgl.make_current() else {
+                return;
+            };
+            // SAFETY: `cgl` is current via `_guard`.
+            unsafe {
+                let frame_due =
+                    ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0;
+                if self.frame.allowed() && frame_due {
+                    let first = self.frame.phase == Phase::Loaded
+                        && render
+                            .next_frame_info()
+                            .is_none_or(|f| new_picture(f.flags));
+                    match render.skip_render() {
+                        Ok(()) => self.frame.skipped(first),
+                        Err(error) => log::warn!("mpv could not skip a frame: {error}"),
+                    }
+                }
+            }
+            return;
         }
-        self.bridge = Some(bridge);
-    }
 
-    /// [`Inner::release`] in mpv's own context; the surfaces go with the
-    /// framebuffer.
-    pub(super) fn release_metal(&mut self) {
-        let Some(mut bridge) = self.bridge.take() else {
-            self.pending_renderer_release = false;
+        let Some((width, height)) = target_dimensions(
+            rect,
+            screen.pixels_per_point,
+            device.limits().max_texture_dimension_2d,
+        ) else {
+            self.ready_paint = None;
             return;
         };
-        // SAFETY: mpv's context is current around the release.
-        unsafe {
-            let previous = bridge.enter();
-            self.release(&bridge.gl);
-            if self.target.is_none()
-                && let Some(state) = &self.metal
+
+        let Some(uv) = scroll_uv_rect(rect, screen.pixels_per_point, screen.size_in_pixels) else {
+            self.ready_paint = None;
+            return;
+        };
+
+        if self.frame.discard_target() && !self.release_ring() {
+            // Retain the discard request until CGL can delete the old ring.
+            self.frame.forget();
+            return;
+        }
+
+        let (Some(cgl), Some(render)) = (self.cgl.as_ref(), self.render.as_ref()) else {
+            self.ready_paint = None;
+            return;
+        };
+        let Ok(_guard) = cgl.make_current() else {
+            self.ready_paint = None;
+            return;
+        };
+
+        if !self.frame.allowed() {
+            // SAFETY: `cgl` is current; drain pending notifications without allocating.
+            unsafe {
+                ffi::mpv_render_context_update(render.ptr);
+            }
+            self.ready_paint = None;
+            return;
+        }
+
+        // SAFETY: `cgl` is current via `_guard`.
+        let frame_due = unsafe {
+            ffi::mpv_render_context_update(render.ptr) & ffi::MPV_RENDER_UPDATE_FRAME != 0
+        };
+        if frame_due {
+            self.consecutive_failures = 0;
+        }
+
+        let resized = self
+            .ring
+            .as_ref()
+            .is_none_or(|ring| ring.width != width || ring.height != height);
+        if resized {
+            self.ready_paint = None;
+            self.pending_copy = false;
+            self.consecutive_failures = 0;
+            if let Some(old) = self.ring.take() {
+                // SAFETY: `cgl` is current.
+                unsafe { old.delete() };
+                // Keep paused frames in `NeedsRedraw` until a replacement
+                // picture actually renders and copies into the new ring.
+                self.frame.target_released();
+            }
+            // SAFETY: `cgl` is current.
+            match unsafe { RingTarget::new(cgl, device, blit, width, height) } {
+                Ok(ring) => self.ring = Some(ring),
+                Err(error) => {
+                    log::error!("could not make macOS IOSurface ring: {error}");
+                    self.record_recoverable_failure();
+                    return;
+                }
+            }
+        }
+
+        let Some(ring) = self.ring.as_mut() else {
+            return;
+        };
+
+        // 1. Harvest any previously submitted GPU copies whose GL fences finished.
+        let poll = ring.state.poll_in_flight(
+            // SAFETY: `cgl` is current.
+            |fence| unsafe { fence.poll() },
+            // SAFETY: `cgl` is current.
+            |fence| unsafe { fence.delete() },
+        );
+        if poll.completed_any {
+            self.consecutive_failures = 0;
+        }
+        if poll.failed_any {
+            log::warn!("GL fence wait failed on macOS video ring; retrying copy");
+            self.pending_copy = true;
+            record_recoverable_failure(&mut self.consecutive_failures, &self.repaint);
+        }
+
+        let stale = self.frame.phase == Phase::NeedsRedraw;
+        if frame_due || resized || stale {
+            // SAFETY: `cgl` is current.
+            let next = unsafe { render.next_frame_info() };
+            if frame_due && next.is_none() && !self.frame_info_missing {
+                self.frame_info_missing = true;
+                log::warn!("mpv did not report the next frame; using its update flag instead");
+            }
+            let destination = ffi::mpv_opengl_fbo {
+                fbo: ring.mpv_target.fbo as c_int,
+                w: ring.width as c_int,
+                h: ring.height as c_int,
+                internal_format: GL_RGBA8 as c_int,
+            };
+            // SAFETY: `cgl` is current and `destination` is our valid GL FBO.
+            match unsafe { render.render(destination) } {
+                Ok(()) => {
+                    self.frame
+                        .rendered(next.map_or(frame_due, |frame| new_picture(frame.flags)));
+                    if self.frame.visible() {
+                        self.pending_copy = true;
+                    }
+                }
+                Err(error) => {
+                    log::warn!("mpv could not draw a frame: {error}");
+                    record_recoverable_failure(&mut self.consecutive_failures, &self.repaint);
+                }
+            }
+        }
+
+        // 2. If `mpv_target` holds a newer visible picture, copy it into a free
+        //    ring slot that is neither displayed nor currently read by Metal.
+        if self.frame.visible() && self.pending_copy {
+            let slots = &ring.slots;
+            if let Some(write_idx) = ring
+                .state
+                .acquire_write_slot(|idx| slots[idx].is_consumer_busy())
             {
-                bridge.drop_ring(state);
+                let dst_fbo = ring.slots[write_idx].gl_target.fbo;
+                // SAFETY: `cgl` is current; both FBOs have matching dimensions.
+                match unsafe {
+                    GlFence::blit_and_fence(ring.mpv_target.fbo, dst_fbo, ring.width, ring.height)
+                } {
+                    Ok(fence) => {
+                        self.pending_copy = false;
+                        ring.state.mark_in_flight(write_idx, fence);
+                        // Check immediately without blocking; if no slot is ready yet
+                        // (first frame / post-resize), wait a bounded slice so we never
+                        // show a black/uninitialized IOSurface.
+                        let mut status = ring.state.try_complete_slot(
+                            write_idx,
+                            // SAFETY: `cgl` is current.
+                            |f| unsafe { f.poll() },
+                            // SAFETY: `cgl` is current.
+                            |f| unsafe { f.delete() },
+                        );
+                        if status == FenceStatus::Pending && ring.state.displayed().is_none() {
+                            status = ring.state.try_complete_slot(
+                                write_idx,
+                                // SAFETY: `cgl` is current.
+                                |f| unsafe { f.wait(FIRST_FRAME_WAIT_TIMEOUT_NS) },
+                                // SAFETY: `cgl` is current.
+                                |f| unsafe { f.delete() },
+                            );
+                        }
+                        match status {
+                            FenceStatus::Signaled => self.consecutive_failures = 0,
+                            FenceStatus::Pending => {}
+                            FenceStatus::Failed => {
+                                log::warn!("GL fence failed right after blit; retrying copy");
+                                self.pending_copy = true;
+                                record_recoverable_failure(
+                                    &mut self.consecutive_failures,
+                                    &self.repaint,
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        log::warn!("could not fence macOS IOSurface copy: {error}");
+                        record_recoverable_failure(&mut self.consecutive_failures, &self.repaint);
+                    }
+                }
+            } else {
+                // Every non-displayed slot is busy with either a Metal read or
+                // an in-flight GL blit: keep showing the current frame and
+                // retry the copy from `mpv_target` on the next repaint.
+                self.repaint.request();
             }
-            CGLSetCurrentContext(previous);
         }
-        self.bridge = Some(bridge);
-    }
 
-    /// Frees the renderer, the framebuffer, the surfaces and mpv's context.
-    pub(super) fn destroy_metal(&mut self) {
-        let Some(mut bridge) = self.bridge.take() else {
+        if ring.state.has_in_flight() {
+            self.repaint.request();
+        }
+
+        if !self.frame.visible() {
+            self.ready_paint = None;
             return;
-        };
-        // SAFETY: mpv's context is current while its objects are freed, then
-        // destroyed once nothing uses it.
-        unsafe {
-            let previous = bridge.enter();
-            if let Some(render) = self.render.take() {
-                render.free();
-            }
-            if let Some(target) = self.target.take() {
-                target.delete(&bridge.gl);
-            }
-            if let Some(state) = &self.metal {
-                bridge.drop_ring(state);
-            }
-            CGLSetCurrentContext(previous);
-            CGLDestroyContext(bridge.context);
+        }
+
+        if let Some(displayed) = ring.state.displayed() {
+            queue.write_buffer(&ring.uv_buffer, 0, &uv_bytes(uv));
+            let slot = &ring.slots[displayed];
+            self.ready_paint = Some(ReadyPaint {
+                bind_group: slot.bind_group.clone(),
+                gpu_reads: Arc::clone(&slot.gpu_reads),
+            });
+        } else {
+            self.ready_paint = None;
         }
     }
 }
 
-/// Makes the last copied surface the front once its fence signals, then
-/// copies a frame mpv rendered into `target` since the last copy into the
-/// surface after the front behind a new fence; resizes the ring with the
-/// target. `fresh` (a new target) forgets the ring's old picture. Returns
-/// whether the front surface holds a picture. mpv's context current.
-unsafe fn copy_to_ring(
-    bridge: &mut Bridge,
-    target: &Target,
-    state: &RenderState,
-    fresh: bool,
-) -> bool {
-    let (width, height) = (target.width, target.height);
-    if fresh {
-        // A new target (a new video or size): what the ring holds, shown
-        // or in flight, is the old picture.
-        if let Some(fence) = bridge.pending.take() {
-            // SAFETY: the caller has mpv's context current.
-            unsafe { bridge.gl.delete_sync(fence) };
-        }
-        bridge.front_ready = false;
+impl Drop for MetalInner {
+    fn drop(&mut self) {
+        self.teardown(true);
     }
-    // SAFETY: the caller has mpv's context current.
-    unsafe {
-        if bridge
-            .ring
-            .first()
-            .is_some_and(|surface| surface.width != width || surface.height != height)
-        {
-            bridge.drop_ring(state);
+}
+
+fn record_recoverable_failure(consecutive_failures: &mut u8, repaint: &RepaintTarget) {
+    *consecutive_failures = consecutive_failures.saturating_add(1);
+    if *consecutive_failures <= MAX_RETRY_FAILURES {
+        repaint.request();
+    }
+}
+
+fn uv_bytes(uv: [f32; 4]) -> [u8; 16] {
+    let mut out = [0u8; 16];
+    for (i, value) in uv.into_iter().enumerate() {
+        out[i * 4..(i + 1) * 4].copy_from_slice(&value.to_ne_bytes());
+    }
+    out
+}
+
+struct VideoPaintCallback {
+    inner: Arc<Mutex<MetalInner>>,
+    rect: egui::Rect,
+    pass: (egui::ViewportId, u64),
+    clipped: bool,
+}
+
+impl egui_wgpu::CallbackTrait for VideoPaintCallback {
+    fn prepare(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        screen_descriptor: &egui_wgpu::ScreenDescriptor,
+        _egui_encoder: &mut wgpu::CommandEncoder,
+        callback_resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let target_format = inner.target_format;
+        let blit = callback_resources
+            .entry::<VideoBlitPipeline>()
+            .or_insert_with(|| VideoBlitPipeline::new(device, target_format));
+        inner.prepare_draw(
+            device,
+            queue,
+            screen_descriptor,
+            blit,
+            self.rect,
+            self.pass,
+            self.clipped,
+        );
+        Vec::new()
+    }
+
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        render_pass: &mut wgpu::RenderPass<'static>,
+        callback_resources: &egui_wgpu::CallbackResources,
+    ) {
+        if self.clipped {
+            return;
         }
-        if bridge.ring.is_empty() {
-            for _ in 0..RING {
-                match new_surface(&bridge.gl, bridge.context, state, width, height) {
-                    Ok(surface) => bridge.ring.push(surface),
-                    Err(error) => {
-                        log::error!("could not share the video with Metal: {error}");
-                        bridge.drop_ring(state);
-                        return false;
+        let Some(blit) = callback_resources.get::<VideoBlitPipeline>() else {
+            return;
+        };
+        let ready = {
+            let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            if !inner.frame.visible() {
+                return;
+            }
+            inner.ready_paint.as_ref().map(|p| ReadyPaint {
+                bind_group: p.bind_group.clone(),
+                gpu_reads: Arc::clone(&p.gpu_reads),
+            })
+        };
+        let Some(ready) = ready else {
+            return;
+        };
+        let read_guard = SlotReadGuard::acquire(&ready.gpu_reads);
+        render_pass.set_pipeline(&blit.pipeline);
+        render_pass.set_bind_group(0, &ready.bind_group, &[]);
+        render_pass.draw(0..4, 0..1);
+        render_pass.on_submitted_work_done(move || drop(read_guard));
+    }
+}
+
+enum MaintenanceKind {
+    PrepareRenderer,
+    ReleaseTarget((egui::ViewportId, u64)),
+    IdleCleanup,
+}
+
+struct MaintenanceCallback {
+    inner: Arc<Mutex<MetalInner>>,
+    kind: MaintenanceKind,
+}
+
+impl egui_wgpu::CallbackTrait for MaintenanceCallback {
+    fn prepare(
+        &self,
+        _device: &wgpu::Device,
+        _queue: &wgpu::Queue,
+        _screen_descriptor: &egui_wgpu::ScreenDescriptor,
+        _egui_encoder: &mut wgpu::CommandEncoder,
+        _callback_resources: &mut egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.kind {
+            MaintenanceKind::PrepareRenderer => inner.ensure_renderer(),
+            MaintenanceKind::ReleaseTarget(pass) => {
+                if inner.visible_pass == Some(pass) {
+                    return Vec::new();
+                }
+                if inner.ring.is_some() && inner.release_ring() {
+                    inner.frame.target_released();
+                }
+            }
+            MaintenanceKind::IdleCleanup => {
+                if inner.frame.allowed() {
+                    inner.pending_renderer_release = false;
+                    return Vec::new();
+                }
+                let release_renderer = std::mem::take(&mut inner.pending_renderer_release);
+                if inner.release_ring() {
+                    inner.frame.discard_target();
+                }
+                if release_renderer
+                    && let (Some(cgl), Some(render)) = (inner.cgl.as_ref(), inner.render.as_ref())
+                    && let Ok(_guard) = cgl.make_current()
+                {
+                    // SAFETY: `cgl` is current via `_guard`.
+                    unsafe {
+                        let _ = ffi::mpv_render_context_update(render.ptr);
+                        if let Err(error) = render.skip_render() {
+                            log::debug!("mpv idle render pass: {error}");
+                        }
                     }
                 }
-            }
-            // A new ring holds nothing: copy whatever the target has.
-            bridge.copied = bridge.renders.wrapping_sub(1);
-        }
-        // Promote the copied surface once GL is done with it; never wait.
-        if let Some(fence) = bridge.pending {
-            let status = bridge.gl.client_wait_sync(fence, 0, 0);
-            if status == glow::ALREADY_SIGNALED || status == glow::CONDITION_SATISFIED {
-                bridge.gl.delete_sync(fence);
-                bridge.pending = None;
-                bridge.front = (bridge.front + 1) % RING;
-                bridge.front_ready = true;
+                crate::memory::trim_heap();
             }
         }
-        if bridge.copied != bridge.renders {
-            // A copy still in flight is overwritten: GL orders the two,
-            // and Metal never reads a surface that is not the front.
-            let next = (bridge.front + 1) % RING;
-            let gl = &bridge.gl;
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.framebuffer));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(bridge.ring[next].framebuffer));
-            gl.disable(glow::SCISSOR_TEST);
-            // mpv renders bottom-up for the GL blit path; Metal reads the
-            // surface top-down, so the copy turns it over.
-            gl.blit_framebuffer(
-                0,
-                0,
-                width,
-                height,
-                0,
-                height,
-                width,
-                0,
-                glow::COLOR_BUFFER_BIT,
-                glow::NEAREST,
-            );
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            // Metal may sample the surface only once GL is done with it:
-            // the fence says when, and the flush makes it signal.
-            if let Some(old) = bridge.pending.take() {
-                gl.delete_sync(old);
-            }
-            match gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
-                Ok(fence) => {
-                    gl.flush();
-                    bridge.pending = Some(fence);
-                }
-                Err(error) => {
-                    // No fence: wait for GL here, as before.
-                    log::warn!("could not fence the video copy: {error}");
-                    gl.finish();
-                    bridge.front = next;
-                    bridge.front_ready = true;
-                }
-            }
-            bridge.copied = bridge.renders;
-        }
+        Vec::new()
     }
-    bridge.front_ready
+
+    fn paint(
+        &self,
+        _info: egui::PaintCallbackInfo,
+        _render_pass: &mut wgpu::RenderPass<'static>,
+        _callback_resources: &egui_wgpu::CallbackResources,
+    ) {
+    }
 }

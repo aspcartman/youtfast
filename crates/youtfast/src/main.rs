@@ -83,6 +83,7 @@ fn main() -> eframe::Result {
     };
 
     let options = eframe::NativeOptions {
+        window_builder: Some(Box::new(clear_startup_fullscreen)),
         viewport: egui::ViewportBuilder::default()
             .with_title("YouTFast")
             .with_app_id("youtfast")
@@ -94,13 +95,10 @@ fn main() -> eframe::Result {
             .with_fullsize_content_view(cfg!(target_os = "macos"))
             .with_titlebar_shown(!cfg!(target_os = "macos"))
             .with_title_shown(!cfg!(target_os = "macos")),
-        // macOS draws with wgpu on Metal; libmpv's OpenGL picture reaches it
-        // through an IOSurface. Elsewhere egui_glow blits libmpv's
-        // framebuffer, so OpenGL it is.
-        #[cfg(target_os = "macos")]
-        renderer: eframe::Renderer::Wgpu,
-        #[cfg(not(target_os = "macos"))]
-        renderer: eframe::Renderer::Glow,
+        // macOS renders the UI with wgpu/Metal (bridging libmpv via a
+        // dedicated CGL context and an IOSurface ring); Linux and Windows use
+        // OpenGL directly via glow.
+        renderer: default_renderer(),
         ..Default::default()
     };
     // One running copy: a later launch hands its link or search to the
@@ -165,6 +163,23 @@ fn main() -> eframe::Result {
             .show();
     }
     result
+}
+
+/// Restores persisted window geometry without reopening stuck in fullscreen:
+/// fullscreen belongs to an active video, and none is open at startup.
+fn clear_startup_fullscreen(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    builder.with_fullscreen(false)
+}
+
+pub(crate) fn default_renderer() -> eframe::Renderer {
+    #[cfg(target_os = "macos")]
+    {
+        eframe::Renderer::Wgpu
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        eframe::Renderer::Glow
+    }
 }
 
 const NEEDS_OPENGL: &str = "YouTFast needs OpenGL 2.0 or newer to draw its window. Update the graphics driver; in a virtual machine, turn on 3D acceleration.";
@@ -339,5 +354,15 @@ mod tests {
             let middle = ((size / 2 * size + size / 2) * 4 + 3) as usize;
             assert_eq!(icon.rgba[middle], 255);
         }
+    }
+
+    #[test]
+    fn startup_window_clears_persisted_fullscreen_while_keeping_geometry() {
+        let persisted = egui::ViewportBuilder::default()
+            .with_inner_size([1440.0, 900.0])
+            .with_fullscreen(true);
+        let restored = clear_startup_fullscreen(persisted);
+        assert_eq!(restored.fullscreen, Some(false));
+        assert_eq!(restored.inner_size, Some(egui::vec2(1440.0, 900.0)));
     }
 }

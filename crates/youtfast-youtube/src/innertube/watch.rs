@@ -5,13 +5,19 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
-use super::client::{Client, Error};
+use super::client::Client;
 use super::edit::{Lookup as _, collect, find, text};
 use super::items::{
     at_least_value, collect_videos_and_ctoken, extract_ctoken, members_only_badges, parse_count,
     parse_length, spans_from_value, widest,
 };
 use youtfast_core::model::{Channel, Chapter, CommentRow, Details, Span};
+
+mod extras;
+
+#[cfg(test)]
+use extras::parse_caption_tracks;
+pub use extras::{CaptionTrack, StoryboardSpec, parse_storyboard_spec, player_extras};
 
 /// The width a comment's avatar is fetched at: it is drawn about 36 px
 /// square, and a page shows dozens.
@@ -25,6 +31,34 @@ pub async fn details(rp: &Client, id: &str) -> Result<Details, String> {
         .await
         .map_err(super::text)?;
     Ok(parse_details(&page, id))
+}
+
+/// The first channel of a video published by several channels together (`YT-12`).
+/// Such an owner opens a dialog listing the collaborators, with the uploader first.
+fn first_collaborator(owner: &Value) -> Option<&Value> {
+    owner.at(
+        "/navigationEndpoint/showDialogCommand/panelLoadingStrategy/inlineContent/\
+         dialogViewModel/customContent/listViewModel/listItems/0/listItemViewModel",
+    )
+}
+
+fn collaborator_channel_id(item: &Value) -> Option<&str> {
+    find(item, &|v| {
+        v.at("/browseEndpoint/browseId")
+            .and_then(Value::as_str)
+            .filter(|id| id.starts_with("UC"))
+    })
+}
+
+fn collaborator_subscribers(item: &Value) -> Option<u64> {
+    let line = item.at("/subtitle/content")?.as_str()?;
+    let count = match line.rsplit_once('•') {
+        Some((_, tail)) => tail,
+        None if line.contains("subscriber") => line,
+        None => return None,
+    };
+    let cleaned = count.replace(['\u{200e}', '\u{200f}', '\u{2068}', '\u{2069}'], "");
+    parse_count(cleaned.trim())
 }
 
 pub fn parse_details(page: &Value, id: &str) -> Details {
@@ -117,6 +151,7 @@ pub fn parse_details(page: &Value, id: &str) -> Details {
     });
 
     let owner = secondary.and_then(|s| s.at("/owner/videoOwnerRenderer"));
+    let first = owner.and_then(first_collaborator);
 
     let title = primary
         .and_then(|p| text(p.get("title")))
@@ -128,13 +163,29 @@ pub fn parse_details(page: &Value, id: &str) -> Details {
                 .or_else(|| o.at("/title/runs/0/navigationEndpoint/browseEndpoint/browseId"))
                 .and_then(Value::as_str)
         })
+        .filter(|id| !id.is_empty())
+        .or_else(|| first.and_then(collaborator_channel_id))
         .unwrap_or_default()
         .to_owned();
-    let channel_name = owner.and_then(|o| text(o.get("title"))).unwrap_or_default();
-    let channel_avatar = owner.and_then(|o| widest(o.at("/thumbnail/thumbnails")));
+    let channel_name = owner
+        .and_then(|o| text(o.get("title")))
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            first
+                .and_then(|c| c.at("/title/content"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .unwrap_or_default();
+    let channel_avatar = owner
+        .and_then(|o| widest(o.at("/thumbnail/thumbnails")))
+        .or_else(|| {
+            first.and_then(|c| widest(c.at("/leadingAccessory/avatarViewModel/image/sources")))
+        });
     let subscribers = owner
         .and_then(|o| text(o.get("subscriberCountText")))
-        .and_then(|s| parse_count(&s));
+        .and_then(|s| parse_count(&s))
+        .or_else(|| first.and_then(collaborator_subscribers));
 
     let view_renderer = primary.and_then(|p| p.at("/viewCount/videoViewCountRenderer"));
     let views = view_renderer
@@ -680,120 +731,6 @@ pub fn span_from_synthetic_component(component: &Value, watching_id: &str) -> Op
         }
     }
     None
-}
-
-// ---------------------------------------------------------------------------
-// Player extras: storyboards and caption tracks (`extras.rs`)
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoryboardSpec {
-    pub url_template: String,
-    pub frame_width: u32,
-    pub frame_height: u32,
-    pub frames_per_page_x: u32,
-    pub frames_per_page_y: u32,
-    pub total_count: u32,
-    pub duration_per_frame: u32,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CaptionTrack {
-    pub url: String,
-    pub lang: String,
-    pub lang_name: String,
-    pub auto_generated: bool,
-}
-
-/// Fetches unauthenticated storyboard and caption metadata from `/youtubei/v1/player`.
-pub async fn player_extras(
-    rp: &Client,
-    id: &str,
-) -> Result<(Vec<StoryboardSpec>, Vec<CaptionTrack>), Error> {
-    let player = rp.post_player_unauthenticated(id).await?;
-    let storyboards = player
-        .at("/storyboards/playerStoryboardSpecRenderer/spec")
-        .or_else(|| player.at("/storyboards/playerLiveStoryboardSpecRenderer/spec"))
-        .and_then(Value::as_str)
-        .map(parse_storyboard_spec)
-        .unwrap_or_default();
-    let captions = parse_caption_tracks(&player);
-    Ok((storyboards, captions))
-}
-
-pub fn parse_storyboard_spec(spec: &str) -> Vec<StoryboardSpec> {
-    let mut parts = spec.split('|');
-    let Some(base_url) = parts.next() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for (level, entry) in parts.enumerate() {
-        let fields: Vec<&str> = entry.split('#').collect();
-        if fields.len() < 8 {
-            continue;
-        }
-        let Ok(frame_width) = fields[0].parse::<u32>() else {
-            continue;
-        };
-        let Ok(frame_height) = fields[1].parse::<u32>() else {
-            continue;
-        };
-        let Ok(total_count) = fields[2].parse::<u32>() else {
-            continue;
-        };
-        let Ok(frames_per_page_x) = fields[3].parse::<u32>() else {
-            continue;
-        };
-        let Ok(frames_per_page_y) = fields[4].parse::<u32>() else {
-            continue;
-        };
-        let Ok(duration_per_frame) = fields[5].parse::<u32>() else {
-            continue;
-        };
-        let name = fields[6];
-        let sigh = fields[7];
-        let sep = if base_url.contains('?') { '&' } else { '?' };
-        let url_template = format!(
-            "{}{sep}sigh={sigh}",
-            base_url
-                .replace("$L", &level.to_string())
-                .replace("$N", name)
-        );
-        out.push(StoryboardSpec {
-            url_template,
-            frame_width,
-            frame_height,
-            frames_per_page_x,
-            frames_per_page_y,
-            total_count,
-            duration_per_frame,
-        });
-    }
-    out
-}
-
-fn parse_caption_tracks(player: &Value) -> Vec<CaptionTrack> {
-    let Some(tracks) = player
-        .at("/captions/playerCaptionsTracklistRenderer/captionTracks")
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-    tracks
-        .iter()
-        .filter_map(|track| {
-            let url = track.get("baseUrl")?.as_str()?.to_owned();
-            let lang = track.get("languageCode")?.as_str()?.to_owned();
-            let lang_name = text(track.get("name")).unwrap_or_else(|| lang.clone());
-            let auto_generated = track.get("kind").and_then(Value::as_str) == Some("asr");
-            Some(CaptionTrack {
-                url,
-                lang,
-                lang_name,
-                auto_generated,
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

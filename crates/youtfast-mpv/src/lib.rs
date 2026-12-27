@@ -14,51 +14,22 @@
 pub mod ffi;
 mod memory;
 mod render;
+mod tool_path;
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fmt;
 use std::sync::Arc;
 
 pub use memory::{configure_allocator, memory_pressure};
-pub use render::{GetProcAddress, Gpu, NativeDisplay, VideoSurface};
-
-/// Homebrew's bin directories, which hold yt-dlp, mpv and python3 on macOS.
-#[cfg(target_os = "macos")]
-const MACOS_TOOL_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
-
-/// `PATH` with Homebrew's bin directories put first where missing. An app
-/// started from the Dock or Finder gets launchd's bare `PATH`
-/// (`/usr/bin:/bin:/usr/sbin:/sbin`), and Launch Services applies
-/// Info.plist's `LSEnvironment` unreliably, so mpv's ytdl hook found no
-/// yt-dlp. `None` when nothing is missing.
-#[cfg(target_os = "macos")]
-fn macos_tool_path(current: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
-    let paths: Vec<std::path::PathBuf> = std::env::split_paths(current).collect();
-    let missing: Vec<std::path::PathBuf> = MACOS_TOOL_DIRS
-        .iter()
-        .map(std::path::PathBuf::from)
-        .filter(|dir| !paths.contains(dir))
-        .collect();
-    if missing.is_empty() {
-        return None;
-    }
-    std::env::join_paths(missing.into_iter().chain(paths)).ok()
-}
-
-/// Makes yt-dlp findable however the app was launched (see
-/// [`macos_tool_path`]). Call first in `main`, before any thread starts.
-pub fn configure_tool_path() {
-    #[cfg(target_os = "macos")]
-    if let Some(path) = macos_tool_path(&std::env::var_os("PATH").unwrap_or_default()) {
-        // SAFETY: called at the top of `main`, before any other thread
-        // exists that could read the environment concurrently.
-        unsafe { std::env::set_var("PATH", path) };
-    }
-}
+pub use render::VideoSurface;
+#[cfg(not(target_os = "macos"))]
+pub use render::{GetProcAddress, NativeDisplay};
+pub use tool_path::configure_tool_path;
 
 mod controls;
 mod events;
 mod loading;
+mod properties;
 mod tracks;
 
 use events::PlaybackEvents;
@@ -233,9 +204,12 @@ impl Mpv {
         let raw_options = raw_options(max_resolution, &captions);
         let volume = volume.clamp(0.0, 100.0);
         let initial_volume = volume_text(volume);
-        let options: [(&CStr, &str); 18] = [
+        let options: [(&CStr, &str); 19] = [
             (c"vo", "libmpv"),
             (c"hwdec", "auto-safe"),
+            // Deliver frames when due instead of 50 ms early: rendering runs
+            // on the UI thread with BLOCK_FOR_TARGET_TIME = 0.
+            (c"video-timing-offset", "0"),
             (c"ytdl", "yes"),
             (c"ytdl-format", FORMAT),
             (c"ytdl-raw-options", &raw_options),
@@ -298,6 +272,21 @@ impl Mpv {
                     break;
                 }
             }
+        }
+        // mpv 0.40+ starts a thread watching the Wayland clipboard, which
+        // YouTFast does not use and which can spin at 100% CPU on non-UTF-8
+        // clipboard offers (such as a copied image). Older releases lack it.
+        // SAFETY: valid handle and static NUL-terminated strings.
+        let code = unsafe {
+            ffi::mpv_set_option_string(handle.ptr(), c"clipboard-backends".as_ptr(), c"".as_ptr())
+        };
+        if code == ffi::MPV_ERROR_OPTION_NOT_FOUND {
+            log::debug!("mpv has no clipboard-backends option to switch off");
+        } else if code < 0 {
+            log::warn!(
+                "mpv rejected clipboard-backends: {}",
+                Error::new(code, "disabling mpv clipboard")
+            );
         }
         // SAFETY: valid handle, options set, not yet initialized.
         check(unsafe { ffi::mpv_initialize(handle.ptr()) }, "starting mpv")?;
@@ -721,69 +710,6 @@ impl Mpv {
             events.push(Event::Finished);
         }
         events
-    }
-
-    /// # Safety
-    ///
-    /// `property.data` must point at a value of `property.format`, as mpv
-    /// guarantees for a property-change event.
-    unsafe fn apply_property(&mut self, id: u64, property: &ffi::mpv_event_property) {
-        // SAFETY (all four): the caller guarantees data matches format, and
-        // each read checks the format first. MPV_FORMAT_NONE means the
-        // property is unavailable, as duration is before a file loads.
-        let double = (property.format == ffi::MPV_FORMAT_DOUBLE)
-            .then(|| unsafe { *(property.data as *const f64) });
-        let flag = (property.format == ffi::MPV_FORMAT_FLAG)
-            .then(|| unsafe { *(property.data as *const c_int) != 0 });
-        let integer = (property.format == ffi::MPV_FORMAT_INT64)
-            .then(|| unsafe { *(property.data as *const i64) });
-        let raw_string = (property.format == ffi::MPV_FORMAT_STRING).then(|| {
-            // SAFETY: caller guarantees `property.data` points at a `*const c_char`.
-            unsafe { CStr::from_ptr(*(property.data as *const *const c_char)) }.to_string_lossy()
-        });
-        if id == EOF_REACHED {
-            self.at_end = flag.unwrap_or(false);
-            return;
-        }
-        let status = &mut self.status;
-        match id {
-            TIME_POS => status.position = double.unwrap_or(0.0),
-            DURATION => status.duration = double.unwrap_or(0.0),
-            CACHED_UNTIL => status.cached_until = double.unwrap_or(0.0),
-            VOLUME => status.volume = double.unwrap_or(status.volume),
-            PAUSE => status.paused = flag.unwrap_or(false),
-            BUFFERING => status.buffering = flag.unwrap_or(false),
-            IDLE => status.idle = flag.unwrap_or(true),
-            SEEKABLE => status.seekable = flag.unwrap_or(false),
-            MEDIA_TITLE => status.title = raw_string.map(std::borrow::Cow::into_owned),
-            VIDEO_WIDTH => status.video_width = integer.unwrap_or(0),
-            VIDEO_HEIGHT => status.video_height = integer.unwrap_or(0),
-            VIDEO_ASPECT => {
-                status.video_aspect = double
-                    .filter(|aspect| aspect.is_finite() && *aspect > 0.0)
-                    .unwrap_or(0.0);
-            }
-            FPS => status.fps = double.unwrap_or(0.0),
-            CODEC => status.codec = raw_string.map(std::borrow::Cow::into_owned),
-            // "no" (or nothing) while the CPU decodes.
-            HWDEC => {
-                status.hwdec = raw_string
-                    .as_deref()
-                    .filter(|name| !name.is_empty() && *name != "no")
-                    .map(str::to_owned);
-            }
-            SPEED => status.speed = double.unwrap_or(1.0),
-            MUTE => status.muted = flag.unwrap_or(false),
-            TRACKS => {
-                let tracks = raw_string
-                    .as_deref()
-                    .map(Tracks::from_track_list)
-                    .unwrap_or_default();
-                status.has_video = tracks.has_video;
-                status.subtitles = tracks.subtitles;
-            }
-            _ => {}
-        }
     }
 }
 

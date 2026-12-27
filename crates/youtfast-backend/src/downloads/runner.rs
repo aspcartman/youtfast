@@ -45,7 +45,9 @@ pub(crate) trait DownloadRunner: Send + Sync + 'static {
     fn notify_finished(&self, title: String, language: youtfast_i18n::Locale) {
         tokio::task::spawn_blocking(move || {
             let summary = youtfast_i18n::gettext(language, "Download finished");
-            crate::commands::desktop::show_notification(&summary, &title);
+            if !crate::commands::show_notification(&summary, &title) {
+                log::warn!("the download notification failed");
+            }
         });
     }
 }

@@ -96,6 +96,50 @@ fn of_mpvs_own_scripts_only_the_ytdl_hook_runs() {
 }
 
 #[test]
+fn mpv_clipboard_backends_are_disabled() {
+    let _turn = instance_turn();
+    let player = Mpv::new(&egui::Context::default(), 1080, 0.0, Vec::new()).unwrap();
+    let mut raw: *mut c_char = std::ptr::null_mut();
+    // SAFETY: valid handle, static NUL-terminated property name, and writable
+    // out-pointer; on success mpv owns the allocation until `mpv_free`.
+    let code = unsafe {
+        ffi::mpv_get_property(
+            player.handle.ptr(),
+            c"clipboard-backends".as_ptr(),
+            ffi::MPV_FORMAT_STRING,
+            (&raw mut raw).cast(),
+        )
+    };
+    if code == ffi::MPV_ERROR_PROPERTY_NOT_FOUND {
+        return;
+    }
+    assert!(
+        code >= 0,
+        "unexpected error reading clipboard-backends: {}",
+        Error::new(code, "reading clipboard-backends")
+    );
+    assert!(!raw.is_null(), "mpv returned null clipboard-backends");
+    // SAFETY: `mpv_get_property` succeeded with `MPV_FORMAT_STRING`.
+    let backends = unsafe { CStr::from_ptr(raw).to_string_lossy().into_owned() };
+    // SAFETY: `raw` was returned by `mpv_get_property` and is freed once.
+    unsafe { ffi::mpv_free(raw.cast()) };
+    assert!(
+        backends.is_empty(),
+        "expected empty clipboard-backends, got {backends:?}"
+    );
+}
+
+#[test]
+fn video_timing_offset_is_zero_for_nonblocking_render() {
+    let _turn = instance_turn();
+    let player = Mpv::new(&egui::Context::default(), 1080, 0.0, Vec::new()).unwrap();
+    let raw = player
+        .get_property("video-timing-offset")
+        .expect("video-timing-offset property");
+    assert_eq!(raw.parse::<f64>(), Ok(0.0), "got {raw:?}");
+}
+
+#[test]
 fn an_explicit_browser_session_load_uses_signed_in_mode_only_when_configured() {
     let _turn = instance_turn();
     let mut player = Mpv::new(&egui::Context::default(), 1080, 0.0, Vec::new()).unwrap();
@@ -669,18 +713,4 @@ fn repeated_video_load_reload_stop_reclaims_rss_after_idle() {
         last_idle <= first_idle + 2 * 1024,
         "idle RssAnon climbed across video load/reload/stop cycles: baseline={baseline_rss_kib} KiB active={active_rss:?} idle={idle_rss:?}"
     );
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_bare_launchd_path_gets_homebrew_first_and_a_full_one_is_kept() {
-    let bare = std::ffi::OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
-    assert_eq!(
-        super::macos_tool_path(bare).as_deref(),
-        Some(std::ffi::OsStr::new(
-            "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        ))
-    );
-    let full = std::ffi::OsStr::new("/usr/local/bin:/usr/bin:/opt/homebrew/bin");
-    assert_eq!(super::macos_tool_path(full), None);
 }
