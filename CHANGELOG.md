@@ -27,6 +27,12 @@ are the distribution record.
 
 ### Fixed
 
+- Retry signed-out playback bot checks once immediately through the active
+  browser account's session without pausing the app, reuse that session for
+  playback for 30 minutes before probing signed out again, keep manual
+  browser-session retries after another request closes the cooldown circuit,
+  and clarify the bot-check player error message. Signed-out usage,
+  `cookies.txt` accounts and downloads remain unaffected.
 - **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
 
 ## [0.15.0] - 2026-12-25

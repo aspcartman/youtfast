@@ -11,6 +11,7 @@ pub(crate) struct PlaybackRequest {
     permit: RequestPermit,
     pub(super) deadline: Option<Instant>,
     pub(super) enable_captions: bool,
+    pub(crate) bot_check_fallback: bool,
 }
 
 impl PlaybackRequest {
@@ -29,6 +30,7 @@ impl PlaybackRequest {
             permit,
             deadline,
             enable_captions: false,
+            bot_check_fallback: false,
         }
     }
 
@@ -50,11 +52,21 @@ impl PlaybackRequest {
         expired
     }
 
-    pub(super) fn loaded(&mut self, load: mpv::LoadId) {
-        if self.load == load {
-            self.permit.mark_success();
-            self.deadline = None;
+    /// Drops any pending bot-check recovery confirmation without cancelling
+    /// the active load itself (used when the account or browser session changes).
+    pub(super) fn invalidate_bot_check_fallback(&mut self) {
+        self.bot_check_fallback = false;
+    }
+
+    /// Marks the admitted request successful when `load` matches and returns
+    /// whether this load recovered from a signed-out bot check.
+    pub(super) fn loaded(&mut self, load: mpv::LoadId) -> bool {
+        if self.load != load {
+            return false;
         }
+        self.permit.mark_success();
+        self.deadline = None;
+        std::mem::take(&mut self.bot_check_fallback)
     }
     pub(super) fn failed(self, failure: mpv::Failure) -> RequestIntent {
         let intent = self.permit.intent();
@@ -113,11 +125,20 @@ pub(super) fn playback_was_limited(failure: mpv::Failure) -> bool {
     matches!(failure, mpv::Failure::BotCheck | mpv::Failure::RateLimited)
 }
 
+/// What the watch page says when a video could not play, taking into account
+/// whether the failed load already used the browser session.
+pub(super) fn failure_message_for_load(failure: mpv::Failure, signed_in: bool) -> &'static str {
+    if failure == mpv::Failure::BotCheck && signed_in {
+        return "YouTube asked to confirm you are not a bot even with your browser session. Verify your session in the browser or try again later.";
+    }
+    failure_message(failure)
+}
+
 /// What the watch page says when a video could not play.
 pub fn failure_message(failure: mpv::Failure) -> &'static str {
     match failure {
         mpv::Failure::BotCheck => {
-            "YouTube is limiting requests from this connection. Try again later."
+            "YouTube asked to confirm you are not a bot for this connection. Sign in with a browser account or try again later."
         }
         mpv::Failure::AgeRestricted => "This video is age-restricted and needs signing in.",
         mpv::Failure::Unavailable => "This video is private or unavailable.",
