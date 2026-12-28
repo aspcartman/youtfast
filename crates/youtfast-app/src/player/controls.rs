@@ -53,31 +53,25 @@ impl App {
         if let Some(surface) = &self.surface {
             surface.forget();
         }
-        let signed_in =
-            watch::take_bot_check_retry(&mut self.bot_checked_videos, &video.id, &request, player);
-        let result = if self.playback_deferred {
+        let now = Instant::now();
+        let session = self
+            .bot_check
+            .select_session(&video.id, &request, player, now);
+        let start = if self.playback_deferred {
             self.playback_deferred = false;
-            let start = (!video.live)
+            (!video.live)
                 .then(|| self.state.resume_position(&video.id))
-                .flatten();
-            player.load_with_browser_session(&video.url(), start, signed_in)
-        } else if signed_in {
-            player.load_with_browser_session(
-                &video.url(),
-                Some(player.status().position.max(0.0)),
-                true,
-            )
+                .flatten()
         } else {
-            player.reload(&video.url(), player.status().position.max(0.0), false)
+            Some(player.status().position.max(0.0))
         };
+        let result = watch::load_retry_playback(player, &video.url(), start, session);
         self.state.player_error = result.err().map(|error| error.to_string());
         self.playback_request = self.state.player_error.is_none().then(|| {
-            watch::PlaybackRequest::new(
-                player.load_id(),
-                request,
-                Instant::now(),
-                self.backend.context(),
-            )
+            let mut playback =
+                watch::PlaybackRequest::new(player.load_id(), request, now, self.backend.context());
+            playback.bot_check_fallback = session.confirms_bot_check_recovery();
+            playback
         });
     }
 
