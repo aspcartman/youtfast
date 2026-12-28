@@ -8,8 +8,17 @@ are the distribution record.
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Sidebar → **Start on the first button** opens the first button the
+  sidebar shows at launch instead of Home (off by default).
+
 ### Fixed
 
+- Subscriptions and Liked videos wait for an account that is still signing in
+  instead of loading signed out first.
+- Subscriptions, History, Watch later and Playlists show as loading while an
+  account signs in, instead of suggesting that nothing was saved yet.
 - Retry signed-out playback bot checks once immediately through the active
   browser account's session without pausing the app, reuse that session for
   playback for 30 minutes before probing signed out again, keep manual
