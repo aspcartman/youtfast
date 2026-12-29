@@ -8,6 +8,11 @@ are the distribution record.
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Sidebar → **Start on the first button** opens the first button the
+  sidebar shows at launch instead of Home (off by default).
+
 ### Changed
 
 - **New video tabs open at the top** of the sidebar's Tabs section instead of at its end, so the latest one is the first row.
@@ -27,6 +32,10 @@ are the distribution record.
 
 ### Fixed
 
+- Subscriptions and Liked videos wait for an account that is still signing in
+  instead of loading signed out first.
+- Subscriptions, History, Watch later and Playlists show as loading while an
+  account signs in, instead of suggesting that nothing was saved yet.
 - Retry signed-out playback bot checks once immediately through the active
   browser account's session without pausing the app, reuse that session for
   playback for 30 minutes before probing signed out again, keep manual
@@ -34,6 +43,18 @@ are the distribution record.
   and clarify the bot-check player error message. Signed-out usage,
   `cookies.txt` accounts and downloads remain unaffected.
 - **Sidebar hover unfold** no longer blinks: the rows vanished for a frame and faded back in as the unfolded sidebar took over from the rail.
+- Show ten interface texts that stayed in English in every other language, among
+  them **Hide watched**, **On this device**, **Unblock** and **Link TV**.
+- Media keys and the desktop's media controls work again in the Flatpak on
+  Ubuntu 24.04, Linux Mint 22 and other systems with an older Flatpak. They
+  stopped working in 0.15.0.
+- The Flatpak can show desktop notifications: it lacked the permission to reach
+  the desktop's notification service.
+- Emoji are sharp at every size, and those newer than Windows 10's own emoji
+  font show their picture instead of an empty box.
+- A touchpad glide ends when the pointer moves to another pane.
+- On Windows, Chinese, Japanese and Korean text uses the system's own fonts
+  first, so another installed font no longer leaves characters blank.
 
 ## [0.15.0] - 2026-12-25
 
