@@ -76,6 +76,10 @@ impl App {
                 self.state.settings.sidebar_width = Some(width);
                 self.save_settings();
             }
+            Action::SetStartOnFirstButton(on) => {
+                self.state.settings.start_on_first_button = on;
+                self.save_settings();
+            }
             Action::SetPlaybackBuffer(buffer) => self.set_playback_buffer(buffer),
             Action::Back => self.travel(ctx, false),
             Action::Forward => self.travel(ctx, true),

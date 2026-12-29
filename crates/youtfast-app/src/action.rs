@@ -100,6 +100,8 @@ pub enum Action {
     SetSidebar(Vec<youtfast_storage::settings::SidebarEntry>),
     /// The open sidebar's width, dragged to by its edge.
     SetSidebarWidth(u16),
+    /// Start on the sidebar's first button instead of on Home.
+    SetStartOnFirstButton(bool),
     SetPlaybackBuffer(youtfast_storage::settings::PlaybackBuffer),
     SetHistorySync(youtfast_storage::settings::HistorySync),
     SeekChapter(bool),

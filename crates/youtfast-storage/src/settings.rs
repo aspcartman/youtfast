@@ -146,6 +146,9 @@ pub struct Settings {
     /// saved list is read through [`sanitize_sidebar`], so it is complete.
     #[serde(default = "default_sidebar", deserialize_with = "read_sidebar")]
     pub sidebar: Vec<SidebarEntry>,
+    /// Start on the first button the sidebar shows instead of on Home.
+    #[serde(default)]
+    pub start_on_first_button: bool,
     /// At a video's end, the next one (the queue's, Up next's, then the
     /// first related) plays after a short countdown.
     #[serde(default = "on")]
@@ -232,6 +235,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             sidebar_width: None,
             sidebar: default_sidebar(),
+            start_on_first_button: false,
             autoplay: on(),
             captions: None,
             caption_scale: 1.0,
