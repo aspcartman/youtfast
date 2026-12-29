@@ -1,5 +1,6 @@
 //! YouTube on TV's Lounge transport. This is independent of the InnerTube
-//! account session: pairing identifiers and tokens live only in this worker.
+//! account session: tokens live only in this worker, while the app persists the
+//! screen IDs and names of code-paired TVs.
 //! Protocol references: ytcast/youtube/remote.go and casttube/YouTubeSession.py.
 //! No browser data, cookies, response bodies or transport errors are exported.
 
@@ -25,7 +26,7 @@ struct Status {
 
 impl Status {
     fn playing(&self, video: &str) -> bool {
-        self.video.as_deref() == Some(video) && self.state == Some(1)
+        self.video.as_deref() == Some(video) && self.state == Some(1) && !self.ad
     }
 
     fn sponsor_target(
@@ -34,7 +35,7 @@ impl Status {
         segments: &[youtfast_core::model::Segment],
         categories: &youtfast_core::model::SponsorCategories,
     ) -> Option<f64> {
-        if self.video.as_deref() != Some(video) || self.state != Some(1) || self.ad {
+        if !self.playing(video) {
             return None;
         }
         super::sponsor_target(self.seconds?, segments, categories)
@@ -55,6 +56,7 @@ pub struct Session {
     offset: u64,
     aid: u64,
     status: Status,
+    played: bool,
 }
 
 impl Session {
@@ -78,6 +80,7 @@ impl Session {
             offset: 0,
             aid: 0,
             status: Status::default(),
+            played: false,
         };
         session.bind().await?;
         Ok(session)
@@ -241,12 +244,19 @@ impl Session {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         while tokio::time::Instant::now() < deadline {
             if self.status.playing(video) {
+                self.played = true;
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(750)).await;
             self.poll().await?;
         }
         Err(Error::Unconfirmed)
+    }
+
+    /// Whether the TV has confirmed playback of any video we requested
+    /// during this session. A successful setPlaylist alone is not enough.
+    pub fn played(&self) -> bool {
+        self.played
     }
 
     pub fn playback(&self, video: &str) -> Playback {
@@ -500,7 +510,8 @@ impl Session {
 }
 
 /// Exchanges the code shown under the TV's "Link with TV code" for its screen
-/// and name. Neither is saved; the code itself is used once.
+/// and name. The app saves both in `Settings::linked_tvs`; the code itself is
+/// used once and not kept.
 pub async fn link(code: &str, gate: &RequestGate) -> Result<(String, String), Error> {
     let code: String = code
         .chars()

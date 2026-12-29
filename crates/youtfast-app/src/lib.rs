@@ -72,6 +72,7 @@ const RATING_FRESH: i64 = 30 * 60;
 
 pub struct App {
     cast_worker: Option<youtfast_cast::Worker>,
+    /// The TV has the video, but local playback was skipped or has failed.
     cast_local_skipped: bool,
     tv_volume_pending: Option<(u8, Instant)>,
     local_playback_generation: u64,
@@ -106,8 +107,9 @@ pub struct App {
     playback_deferred: bool,
     bot_check: watch::BotCheckRecovery,
     surface: Option<VideoSurface>,
-    /// Bumped by every request; each slot remembers its latest, so a late
-    /// answer to an older request is dropped.
+    /// Bumped by every new listing request (a continuation reuses its
+    /// slot's) and whenever answers in flight must be dropped; each slot
+    /// remembers its latest, so a late answer to an older request is ignored.
     generation: u64,
     generations: HashMap<Slot, u64>,
     topic_search: loading::ForYouTopicSearch,
