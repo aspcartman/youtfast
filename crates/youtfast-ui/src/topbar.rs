@@ -9,9 +9,11 @@ use super::{
 /// left end, so the bar's contents start this much further right.
 pub(super) const TRAFFIC_LIGHTS: f32 = if cfg!(target_os = "macos") { 64.0 } else { 0.0 };
 
-/// The top bar: back, forward and refresh, the search field centred (Enter
-/// searches or opens a link, Esc leaves it), and the keyboard shortcuts'
-/// button at the right.
+/// The top bar: the sidebar toggle, the wordmark while the window is wide,
+/// back, forward and refresh; the search field centred (Enter searches or
+/// opens a link, Esc leaves it), with a submit button in the styles that show
+/// one; and at the right the keyboard shortcuts, notifications, downloads,
+/// cast and account buttons.
 pub(super) fn top_bar(ui: &mut egui::Ui, state: &mut State, actions: &mut Vec<Action>) {
     let locale = state.settings.language;
 
