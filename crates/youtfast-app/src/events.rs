@@ -14,7 +14,8 @@ impl App {
         if self.custom_themes.poll() {
             self.adopt_themes();
         }
-        for event in self.backend.poll() {
+        let mut pending = self.backend.poll();
+        while let Some(event) = pending.next_for(&self.backend) {
             self.handle(event);
         }
         self.state.dismiss_clear_finished_after_navigation();
@@ -99,8 +100,9 @@ impl App {
                 saved,
             } => self.on_save_succeeded(id, playlist, saved),
             Event::SigningIn => self.state.account = AccountState::SigningIn,
+            Event::CookiesPicked { pick, path } => self.add_account_cookies(pick, path),
             Event::AccountAdded(account) => {
-                self.state.library.accounts.push(account);
+                self.state.account_added(account);
                 self.save_library();
             }
             Event::AccountRemoved(id) => {

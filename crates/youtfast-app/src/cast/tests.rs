@@ -359,6 +359,25 @@ fn failed_confirmation_keeps_stop_available_without_pausing_local_playback() {
 }
 
 #[test]
+fn stop_after_another_sender_took_the_tv_leaves_cast_and_restores_locally() {
+    let mut state = monitoring();
+    state.prepare(Action::Control(Control::Stop), None, 0.0, 1);
+    // The worker reports success with no fresh position: ours already ended.
+    let outcome = state.finish(Reply::Controlled {
+        control: Control::Stop,
+        result: Ok(()),
+        playback: None,
+    });
+    assert!(state.session.is_none());
+    assert!(
+        outcome
+            .restore
+            .is_some_and(|restore| restore.video == "abcdefghijk")
+    );
+    assert!(state.take_queued().is_none());
+}
+
+#[test]
 fn live_starts_at_the_edge_and_unavailable_keeps_local_playback_and_retry_available() {
     let mut state = ready();
     let mut video = Video::from_id("abcdefghijk".into());
@@ -626,6 +645,40 @@ fn failed_control_rolls_back_optimistic_state_and_busy_forget_disconnects_when_i
         state.take_queued(),
         Some(Request::Disconnect { .. })
     ));
+}
+
+#[test]
+fn local_failures_are_deferred_only_until_the_matching_tv_returns_control() {
+    for action in [Action::Disconnect, Action::Control(Control::Stop)] {
+        let mut state = super::super::State {
+            watching: Some(Video::from_id("abcdefghijk".into())),
+            cast: monitoring(),
+            ..Default::default()
+        };
+        assert!(!state.cast.holds_local_playback(1));
+        assert!(state.accept_cast_handoff("abcdefghijk", 1, 1));
+        assert!(state.cast.holds_local_playback(1));
+        assert!(!state.cast.holds_local_playback(2));
+        let reply = match state.cast.prepare(action, None, 0.0, 1) {
+            Some(Request::Disconnect { video }) => Reply::Disconnected {
+                video,
+                position: Some(42.0),
+            },
+            Some(Request::Control { control, .. }) => Reply::Controlled {
+                control,
+                result: Ok(()),
+                playback: Some(Playback {
+                    position: Some(42.0),
+                    ..Default::default()
+                }),
+            },
+            _ => panic!("missing teardown request"),
+        };
+        assert!(state.cast.holds_local_playback(1));
+        assert_eq!(state.cast.finish(reply).restore.unwrap().position, 42.0);
+        assert!(!state.cast.holds_local_playback(1));
+        assert!(!state.cast.allows_local_autoplay(1));
+    }
 }
 
 #[test]
